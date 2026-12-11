@@ -6,3 +6,5 @@
 .oto-header{background:#000;border:1px solid #2d2518;border-radius:18px;padding:14px 20px;justify-content:center;margin-bottom:12px}.oto-lockup{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;max-width:400px}.oto-symbol{width:clamp(76px,23vw,118px);height:auto;display:block}.oto-lockup h1{margin:0;min-width:0}.oto-wordmark{width:100%;max-width:248px;display:block;height:auto}
 #clickTone{flex:1;min-width:0}#previewClick:disabled{opacity:.55}button:disabled:hover{transform:none} .oto-lockup h1{flex:1}#metroError:empty,#micError:empty{display:none}#clickHint{min-height:1.5em;margin:6px 0 10px} @media(max-width:390px){#previewClick{padding:8px 11px}.oto-header{padding:14px 12px}}
 .notation-seg{margin-top:-8px;margin-bottom:14px}.notation-seg button.active{border:1px solid #755e2e;color:#ecd79e}#subTone{min-height:46px}
+/* The downbeat must be just as visible as the other beats. */
+.dot.on.first{background:var(--accent);border-color:#f0d28a;box-shadow:0 0 0 5px #d4af5733,0 0 15px #d4af5766}
