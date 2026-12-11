@@ -1,0 +1,26 @@
+{
+  "id": "./",
+  "name": "音あわ音（おとあわね）",
+  "short_name": "音あわ音",
+  "lang": "ja",
+  "description": "管弦楽のためのメトロノーム・チューナー・音響分析",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#090909",
+  "theme_color": "#090909",
+  "icons": [
+    {
+      "src": "assets/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

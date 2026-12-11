@@ -1,0 +1,20 @@
+'use strict';
+const CACHE = 'otoawane-v9-1';
+const PREFIX = 'otoawane-';
+const ASSETS = ['./','./index.html','./css/style.css','./js/app.js','./js/pwa.js','./assets/icon.png','./assets/icon-192.svg','./assets/wordmark.webp','./manifest.webmanifest'];
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+});
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(PREFIX) && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET' || !req.url.startsWith(self.registration.scope)) return;
+  if (req.mode === 'navigate') {
+    event.respondWith(fetch(req).catch(async () => (await caches.match('./index.html')) || Response.error()));
+    return;
+  }
+  if (!ASSETS.some(path => new URL(path, self.registration.scope).href === req.url)) return;
+  event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(req)) || fetch(req)));
+});
