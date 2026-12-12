@@ -200,3 +200,25 @@ function syncDroneUI(){const button=$('metroDrone');button.textContent=$('drone'
 $('metroDrone').onclick=()=>$('drone').click();$('metroTuner').onclick=()=>document.querySelector('[data-tab=tuner]').click();$('metroHeadphones').onchange=()=>{$('follow').checked=$('metroHeadphones').checked;$('follow').onchange()};$('metroDroneVol').oninput=()=>{$('droneVol').value=$('metroDroneVol').value;volumes()};new MutationObserver(syncDroneUI).observe($('drone'),{attributes:true,childList:true,subtree:true});new MutationObserver(syncDroneUI).observe($('droneStatus'),{childList:true,subtree:true});syncDroneUI();volumes();
 function stopForBackground(){previewGeneration++;stopMetro();stopMic();audioNeedsReset=true;releaseAudioSession()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopForBackground()});window.addEventListener('pagehide',stopForBackground);
+
+
+// Real recorded examples. Preserve source pitch and do not analyze speaker playback.
+const modelCatalog={"bb-trumpet":["B♭トランペット","MISBbtrumpet.html","Brass/Bbtrumpet/Trumpet.novib.mf.C4B4.aiff","C4〜B4・mf・ノンビブラート"],"flute":["フルート","MISflute.html","Woodwinds/flute/Flute.nonvib.mf.B3B4.aiff","B3〜B4・mf・ノンビブラート"],"bb-clarinet":["B♭クラリネット","MISBbclarinet.html","Woodwinds/Bbclarinet/BbClar.mf.C4B4.aiff","C4〜B4・mf"],"alto-sax":["アルトサックス","MISaltosaxophone.html","Woodwinds/altosaxophone/AltoSax.NoVib.mf.C4B4.aiff","C4〜B4・mf・ノンビブラート"],"f-horn":["Fホルン","MISFrenchhorn.html","Brass/frenchhorn/Horn.mf.C4B4.aiff","C4〜B4・mf"],"trombone":["トロンボーン","MIStenortrombone.html","Brass/tenortrombone/TenorTrombone.mf.C3B3.aiff","C3〜B3・mf"],"tuba":["チューバ","MIStuba.html","Brass/tuba/Tuba.mf.C2B2.aiff","C2〜B2・mf"]},modelBase="https://theremin.music.uiowa.edu/";
+let modelObjectUrl=null,modelCustomName='',modelStarting=false;
+const modelAudio=$('modelAudio');
+function stopModel(){modelStarting=false;modelAudio.pause();try{modelAudio.currentTime=0}catch{}$('modelStop').disabled=true}
+function selectModel(){stopModel();const key=$('modelInstrument').value,entry=modelCatalog[key];if(entry){modelAudio.src=modelBase+'sound%20files/MIS/'+entry[2];$('modelInfo').textContent=entry[3]+'（出典ファイル表記）';$('modelSource').href=modelBase+entry[1];$('modelPlay').disabled=false}else{modelAudio.removeAttribute('src');if(modelObjectUrl)modelAudio.src=modelObjectUrl;$('modelInfo').textContent=modelCustomName||'音源ファイルを選択してください。';$('modelSource').href=modelBase+'MIS.html';$('modelPlay').disabled=!modelObjectUrl}$('modelStatus').textContent='再生中はマイクを停止します。'}
+$('modelInstrument').addEventListener('change',selectModel);
+$('instrument').addEventListener('change',()=>{if(modelCatalog[$('instrument').value]){$('modelInstrument').value=$('instrument').value;selectModel()}else{stopModel();$('modelInstrument').value='custom';selectModel();$('modelInfo').textContent='この楽器の内蔵例は未登録です。公式音源一覧または手持ち音源を利用してください。'}});
+$('modelFile').addEventListener('change',()=>{const file=$('modelFile').files[0];if(!file)return;stopModel();if(modelObjectUrl)URL.revokeObjectURL(modelObjectUrl);modelObjectUrl=URL.createObjectURL(file);modelCustomName=file.name;$('modelInstrument').value='custom';selectModel()});
+function prepareModelPlayback(){if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();setAudioSession(false);$('modelStop').disabled=false;$('modelStatus').textContent='お手本の再生中（マイク停止）'}
+$('modelPlay').onclick=()=>{if(!modelAudio.getAttribute('src'))return;prepareModelPlayback();modelStarting=true;modelAudio.play().catch(()=>{modelStarting=false;$('modelStop').disabled=true;$('modelStatus').textContent='再生できません。公式音源リンク、またはMP3/WAVファイルをお試しください。'})};
+$('modelStop').onclick=()=>{stopModel();$('modelStatus').textContent='停止。測定するにはマイクを開始してください。'};
+modelAudio.addEventListener('play',()=>{modelStarting=false;prepareModelPlayback()});
+modelAudio.addEventListener('pause',()=>{$('modelStop').disabled=true;if(!modelAudio.error)$('modelStatus').textContent='停止中。測定するにはマイクを開始してください。'});
+modelAudio.addEventListener('ended',()=>{$('modelStop').disabled=true;$('modelStatus').textContent='再生終了。マイクを開始して吹いてみよう。'});
+modelAudio.addEventListener('error',()=>{$('modelStop').disabled=true;$('modelStatus').textContent='音源を再生できません。公式音源リンク、またはMP3/WAVファイルをお試しください。'});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopModel()});window.addEventListener('pagehide',stopModel);
+for(const b of document.querySelectorAll('nav button'))b.addEventListener('click',()=>{if(b.dataset.tab!=='tone')stopModel()});
+for(const id of ['micStart','toneMic','metroStart','previewClick','drone'])$(id).addEventListener('click',stopModel,true);
+selectModel();
