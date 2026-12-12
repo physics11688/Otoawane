@@ -17,8 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-save --ignore-scripts pitchy@4.1.0 pitchfinder@2.3.4 @audio/pitch-swipe@1.0.2
-      - run: npm ls pitchy pitchfinder @audio/pitch-swipe
+      - run: npm install --no-save --ignore-scripts pitchy@4.1.0 pitchfinder@2.3.4
+      - run: npm ls pitchy pitchfinder
       - uses: actions/cache@v4
         with:
           path: _pitch_test/expanded

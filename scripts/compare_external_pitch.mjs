@@ -4,7 +4,7 @@ import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {PitchDetector} from 'pitchy';
 import Pitchfinder from 'pitchfinder';
-import swipe from '@audio/pitch-swipe';
+
 const app=fs.readFileSync('js/app.js','utf8');
 const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSpectrum('),app.indexOf('function syncEcho('))+';return detectPitch')();
 const sr=48000,N=8192,mpm=PitchDetector.forFloat32Array(N),yin=Pitchfinder.YIN({sampleRate:sr});
@@ -12,8 +12,8 @@ function swipeHz(v){return typeof v==='number'?v:Array.isArray(v)?v[0]:v?.freq??
 const modes={
  otoawane:(w,i)=>{const p=detect(w,sr,false,i);return p&&p.confidence>=.68?p.f:null},
  pitchy:w=>{const [f,c]=mpm.findPitch(w,sr);return c>=.8?f:null},
- yin:w=>yin(w),
- swipe:w=>swipeHz(swipe(w,{fs:sr,minFreq:27,maxFreq:4000}))
+ yin:w=>yin(w)
+
 };
 const sanity=Float32Array.from({length:N},(_,i)=>.4*Math.sin(2*Math.PI*440*i/sr));
 for(const [name,fn] of Object.entries(modes)){const f=fn(sanity,'bb-trumpet');console.log('SANITY',name,f);if(!Number.isFinite(f)||Math.abs(f-440)>15)throw Error('Invalid detector adapter: '+name)}
@@ -56,5 +56,5 @@ for(const row of rows){
  console.log('PROCESSED',row.file);
 }
 for(const [k,v] of Object.entries(groups))console.log('COMPARE '+k+' '+JSON.stringify(v));
-fs.writeFileSync('external-pitch-report.json',JSON.stringify({groups,details,reference:'nominal MIDI, not measured f0',thresholds:{pitchy:.8,otoawane:.68,yin:'library default',swipe:'library default'}},null,2));
+fs.writeFileSync('external-pitch-report.json',JSON.stringify({groups,details,reference:'nominal MIDI, not measured f0',thresholds:{pitchy:.8,otoawane:.68,yin:'library default',swipe:'not included: adapter preflight failed'}},null,2));
 if(!details.length)throw Error('No test recordings');
