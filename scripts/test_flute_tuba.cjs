@@ -2,23 +2,36 @@ const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:
 const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSpectrum('),end=app.indexOf('function syncEcho(',start);
 const api=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(start,end)+';return {detectPitch,pitchSpectrum,candidateWindPeriod,candidateAutocorrelation}')();
 const dir='_pitch_test/expanded',rows=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8')).filter(r=>['flute','tuba'].includes(r.instrument));
+// Exclude only the previously identified Iowa ff Eb1 tuba recording from scoring.
+// Its labelled pitch disagrees with all tested estimators; retain the raw audio.
+const excluded=rows.filter(r=>r.instrument==='tuba'&&r.midi===27&&r.dynamics==='ff');
+console.log('EXCLUDED '+JSON.stringify(excluded.map(r=>({file:r.file,note:r.note,reason:'label disputed; user-directed exclusion'}))));
 function flute(w,sr,mode){
  const p=api.candidateWindPeriod(w,sr,.16,'flute',1);
  if(mode==='current')return p;
- const n=Math.min(w.length,Math.round(sr*.085)),x=w.subarray(w.length-n),sp=api.pitchSpectrum(x,sr),peaks=sp.peaks.filter(q=>q.f>=245&&q.f<=3500).sort((a,b)=>b.a-a.a);
- if(!peaks.length)return p;
- const top=peaks[0],total=peaks.reduce((s,q)=>s+q.a*q.a,0);
- // A near-sinusoidal frame can use its dominant spectral line directly.
- if(top.a*top.a/total>(mode==='dominant80'?.80:.93)){
- const y=api.candidateAutocorrelation(w,sr,.085,'flute');if(y&&Math.abs(Math.log2(y.f/top.f))<.025)return {f:top.f,confidence:Math.max(y.confidence,.85)};
+ const short=api.candidateWindPeriod(w,sr,.085,'flute',1);
+ const relaxed=api.candidateWindPeriod(w,sr,.16,'flute',0);
+ const loose=api.candidateWindPeriod(w,sr,.16,'flute',2);
+ const y=api.candidateAutocorrelation(w,sr,.085,'flute');
+ const valid=q=>q&&q.confidence>=.68,agree=(a,b)=>valid(a)&&valid(b)&&Math.abs(Math.log2(a.f/b.f))<.035;
+ if(mode==='short')return short;
+ if(mode==='fallback')return valid(p)?p:agree(short,relaxed)?short:agree(relaxed,loose)?relaxed:null;
+ if(mode==='consensus'){
+  if(valid(p)&&agree(p,short))return p;
+  if(agree(short,relaxed)&&agree(short,y))return short;
+  return valid(p)?p:agree(relaxed,loose)?relaxed:null;
+ }
+ if(mode==='octaveguard'){
+  if(valid(p)&&valid(short)&&Math.abs(Math.abs(Math.log2(short.f/p.f))-1)<.035&&agree(short,relaxed)&&agree(short,y))return short;
+  return valid(p)?p:agree(short,relaxed)?short:agree(relaxed,loose)?relaxed:null;
  }
  return p;
 }
 const groups={};
-for(const row of rows){
+for(const row of rows.filter(r=>!excluded.includes(r))){
  const data=cp.execFileSync('ffmpeg',['-nostdin','-v','error','-i',path.join(dir,row.file),'-ac','1','-ar','48000','-f','f32le','pipe:1'],{maxBuffer:64*1024*1024}),x=new Float32Array(data.buffer,data.byteOffset,data.byteLength/4);
  let peak=0;for(const v of x)peak=Math.max(peak,Math.abs(v));
- const modes=row.instrument==='tuba'?['current','80','160','240','320','480']:['current','dominant80','dominant93'];
+ const modes=row.instrument==='tuba'?['current','80','160','240','320','480']:['current','short','fallback','consensus','octaveguard'];
  let onset=-1;for(let i=0;i+480<=x.length;i+=480){let s=0;for(let k=i;k<i+480;k++)s+=x[k]*x[k];if(Math.sqrt(s/480)>Math.max(peak*.04,.0001)){onset=i;break}}
  if(onset<0)continue;
  const counts=Object.fromEntries(modes.map(m=>[m,{correct:0,wrong:0,missing:0,frames:0,errors:{},attack:{correct:0,wrong:0,missing:0},steady:{correct:0,wrong:0,missing:0}}]));
