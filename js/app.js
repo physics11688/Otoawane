@@ -11,16 +11,16 @@ async function audio(recording=false){const capture=!!stream;setAudioSession(cap
 function volumes(){ $('metroDroneVol').value=$('droneVol').value;$('metroDroneVolText').textContent=$('droneVol').value+'%';for(const [id,bus] of [['metroVol',metroBus],['droneVol',droneBus]]){const n=+$ (id).value;$(id+'Text').textContent=n+'%';if(bus){bus.gain.cancelScheduledValues(ac.currentTime);bus.gain.setTargetAtTime(n/100,ac.currentTime,.015)}}}
 function bpmSet(n){$('bpm').value=clamp(Math.round(n),30,240);$('bpmText').textContent=$('bpm').value}function dots(){const e=$('dots');e.replaceChildren();for(let i=0;i<+$('beats').value;i++){const d=document.createElement('span');d.className='dot'+(i===0?' first':'');e.append(d)}}
 // Deterministic, peak-normalized synthetic percussion. No external sound files.
-const clickStyles={bright:['丸く短い木質の打音。拍の頭が分かりやすい。',.055],light:['基本拍と近い音域の、さらに短い木質音。',.041],electro:['丸い正弦波の電子ビープ。',.048],digital:['昔ながらの電子メトロノーム風の明瞭な電子音。',.043],lowbeep:['低めのポッという電子音。',.045],doubletone:['二つの周波数を重ねた電子チャイム風の音。',.058],rim:['乾いた打音。高い成分を控えめに。',.048],cowbell:['低めの金属的な響き。',.067],wood:['木の共鳴を模した短い打音。',.057],clave:['軽い木質の響き。',.047],stick:['小さな木片を叩くような音。',.043],shaker:['柔らかい粒状音。',.052],bell:['小さなベルの余韻。',.085],soft:['低めで穏やかな電子音。',.058]};
+const clickStyles={bright:['丸く短い木質の打音。拍の頭が分かりやすい。',.055],light:['基本拍と近い音域の、さらに短い木質音。',.041],electro:['短く切れる丸い電子ビープ。',.023],digital:['歯切れのよい電子メトロノーム風。',.018],lowbeep:['低めの短いポッという電子音。',.025],doubletone:['二つの周波数を重ねた短い電子打音。',.026],rim:['乾いた打音。高い成分を控えめに。',.048],cowbell:['低めの金属的な響き。',.067],wood:['木の共鳴を模した短い打音。',.057],clave:['軽い木質の響き。',.047],stick:['小さな木片を叩くような音。',.043],shaker:['柔らかい粒状音。',.052],bell:['小さなベルの余韻。',.085],soft:['低めで穏やかな短い電子パルス。',.027]};
 const clickCache=new Map();
 // Gentle peak protection, transparent below 0.82 full scale.
 function outputLimitCurve(){const curve=new Float32Array(4097);for(let i=0;i<curve.length;i++){const x=2*i/(curve.length-1)-1;const a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.95?a:.95+.049*Math.tanh((a-.95)/.049))}return curve}
 // Damped resonant modes excited by a short smooth impact; filtered noise is deliberately limited.
 // Distinct electronic click voices with band-limited partials and short tapered envelopes.
 function electronicClick(kind,role,sr){
- const voices={electro:{hz:[1100],amp:[1],decay:.025},digital:{hz:[1250,2500],amp:[1,.10],decay:.018},lowbeep:{hz:[640],amp:[1],decay:.022},doubletone:{hz:[880,1320],amp:[1,.52],decay:.029}};
+ const voices={electro:{hz:[1100],amp:[1],decay:.0055},digital:{hz:[1250,2500],amp:[1,.08],decay:.0045},lowbeep:{hz:[640],amp:[1],decay:.007},doubletone:{hz:[880,1320],amp:[1,.52],decay:.0065},soft:{hz:[620,1240],amp:[1,.06],decay:.0075}};
  const voice=voices[kind];if(!voice)return null;
- const duration=clickStyles[kind][1],out=new Float32Array(Math.ceil(sr*duration)),attack=.0025,release=.009;let peak=0;
+ const duration=clickStyles[kind][1],out=new Float32Array(Math.ceil(sr*duration)),attack=.0015,release=.005;let peak=0;
  for(let i=0;i<out.length;i++){const t=i/sr;let v=0;for(let j=0;j<voice.hz.length;j++)v+=voice.amp[j]*Math.sin(2*Math.PI*voice.hz[j]*t);const env=Math.sin(Math.PI/2*Math.min(1,t/attack))**2*Math.exp(-t/voice.decay)*Math.sin(Math.PI/2*Math.max(0,Math.min(1,(duration-t)/release)))**2;out[i]=v*env;peak=Math.max(peak,Math.abs(out[i]))}
  const level=role===0?.82:.96;for(let i=0;i<out.length;i++)out[i]*=level/Math.max(peak,1e-6);return out;
 }
