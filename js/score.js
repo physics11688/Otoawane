@@ -305,14 +305,14 @@ function renderScore(){
  markup+='<svg class="score-system" role="img" aria-label="第'+(r+1)+'小節から" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">'+m+'</svg>';
  }host.innerHTML=markup;
 }
-function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scoreStop').disabled=true;$s('scoreAudioInfo').textContent='';document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
+function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scorePlay').setAttribute('aria-pressed','false');$s('scoreAudioInfo').textContent='';document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
 // Native, band-limited waveforms only. No custom harmonic boosts.
 function scorePlaybackPitch(midi,trans,octave=0){return midi-OFFSETS[trans]+12*octave}
 function playbackOctave(){const n=Number($s('scorePlaybackOctave').value);return [-1,0,1].includes(n)?n:0}
 function createScoreVoice(ctx,hz,mode){const o=ctx.createOscillator();o.type=mode==='sine'?'sine':'triangle';o.frequency.value=hz;return o;}
 async function playScore(){
  if(playing){stopScore();return}const score=current;if(!score)return;if(score.practice&&!validDisplayedExcerpt(score)){$s('scoreStatus').textContent='長い休止区間があるため再生できません。';return;}
- stopScore();const gen=++playGeneration;playing=true;$s('scorePlay').textContent='再生中';$s('scoreStop').disabled=false;
+ stopScore();const gen=++playGeneration;playing=true;$s('scorePlay').textContent='停止';$s('scorePlay').setAttribute('aria-pressed','true');
  try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration)return;if(activeTab!=='score'||document.hidden){stopScore();return}if(ctx.state!=='running')throw Error('音声出力が停止しています。もう一度再生してください。');const mode=$s('scoreSound').value||'plain',octave=playbackOctave();const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08;const timeline=scoreTimeline(score.measures),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit}));
  if(!timeline.attacks.length)throw Error('再生する音符がありません。');
  const volume=Math.max(0,Math.min(1,+$s('scoreVolume').value/100));
@@ -338,7 +338,7 @@ for(const id of ['scoreKey','scoreTrans','scoreOct','scoreDirection','scoreBars'
 for(const id of ['scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',()=>{updateWorkChoices();rebuild()});
 $s('scoreClef').addEventListener('change',()=>{$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
 $s('scoreOctDown').onclick=()=>changePitch(0,-1);$s('scoreOctUp').onclick=()=>changePitch(0,1);$s('scoreSemiDown').onclick=()=>changePitch(-1,0);$s('scoreSemiUp').onclick=()=>changePitch(1,0);
-$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound').addEventListener('change',stopScore);$s('scorePlaybackOctave').addEventListener('change',stopScore);$s('scoreTempo').addEventListener('change',()=>{stopScore();$s('scoreTempo').value=String(Math.max(40,Math.min(220,+$s('scoreTempo').value||100)))});$s('scoreVolume').addEventListener('input',()=>{$s('scoreVolumeText').textContent=$s('scoreVolume').value+'%';if(playing)stopScore()});$s('scorePlay').onclick=()=>playScore();$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{if(!current)return;stopScore();renderScore();window.print()};
+$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound').addEventListener('change',stopScore);$s('scorePlaybackOctave').addEventListener('change',stopScore);$s('scoreTempo').addEventListener('change',()=>{stopScore();$s('scoreTempo').value=String(Math.max(40,Math.min(220,+$s('scoreTempo').value||100)))});$s('scoreVolume').addEventListener('input',()=>{$s('scoreVolumeText').textContent=$s('scoreVolume').value+'%';if(playing)stopScore()});$s('scorePlay').onclick=()=>playScore();$s('scorePrint').onclick=()=>{if(!current)return;stopScore();renderScore();window.print()};
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current||current.practice!==($s('scoreMode').value==='corpus'))rebuild();else renderScore()}else stopScore()}));
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(activeTab==='score')renderScore()},120)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScore()});window.addEventListener('pagehide',stopScore);
