@@ -48,6 +48,9 @@ jobs:
         run: |
           python3 -m pip install --user remotezip
           python3 scripts/prepare_research_models.py goodsounds _site/assets/models/research/goodsounds
+      - name: Validate pitch against labelled recordings
+        continue-on-error: true
+        run: node scripts/test_pitch_recordings.cjs
       - name: Cache real score library
         uses: actions/cache@v4
         with:

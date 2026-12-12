@@ -129,7 +129,7 @@ function cleanTailSeconds(windows,now,maxSpan){let span=maxSpan;for(const w of w
 function outputLag(){return clamp(Math.max((ac.baseLatency||0)+(ac.outputLatency||0),ac.currentTime-outputClock()),.02,.20)}
 function speakerPitchWindow(){if($('follow').checked||!ac)return null;const now=ac.currentTime,maxSpan=Math.min(buf.length/micContext.sampleRate,.17);let span=metroRunning&&+$('metroVol').value>0?cleanTailSeconds(clickWindows,now,maxSpan):maxSpan;if(Number.isFinite(droneCleanFrom))span=Math.min(span,now-droneCleanFrom);if(span<.046)return false;return span<maxSpan-.001?buf.subarray(buf.length-Math.min(buf.length,Math.floor(span*micContext.sampleRate))):null}
 function resetFollowEvidence(){followCandidate=null;lastFollowConfirmed=-Infinity;followHeld=false}
-function advanceFollowCandidate(candidate,m,t,confidence,pitch=m){if(confidence<.88||Math.abs(pitch-m)>.48)return null;if(!candidate||candidate.m!==m||t-candidate.last>200||Math.abs(pitch-candidate.mean)>.42)return {m,first:t,last:t,count:1,mean:pitch};if(t-candidate.last<20)return candidate;return {...candidate,last:t,count:candidate.count+1,mean:candidate.mean+(pitch-candidate.mean)/(candidate.count+1)}}
+function advanceFollowCandidate(candidate,m,t,confidence,pitch=m){if(confidence<.74||Math.abs(pitch-m)>.49)return null;if(!candidate||candidate.m!==m||t-candidate.last>200||Math.abs(pitch-candidate.mean)>.42)return {m,first:t,last:t,count:1,mean:pitch};if(t-candidate.last<20)return candidate;return {...candidate,last:t,count:candidate.count+1,mean:candidate.mean+(pitch-candidate.mean)/(candidate.count+1)}}
 function followConfirmed(candidate){return !!candidate&&candidate.count>=3&&candidate.last-candidate.first>=75}
 function followWaiting(message='次の音を自動検出中…'){if($('droneStatus').textContent!==message)$('droneStatus').textContent=message}
 function clearPitchEvidence(){stableMidi=null;stableCount=0;lastStableEvidence=-Infinity;lastMidi=lastPitch=null;clearDisplay()}
@@ -167,32 +167,34 @@ function pitchSpectrum(x,rate){
  const peaks=[];for(let i=2;i<mag.length-1;i++)if(mag[i]>peak*.012&&mag[i]>=mag[i-1]&&mag[i]>mag[i+1]){const l=mag[i-1],c=mag[i],r=mag[i+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;peaks.push({f:(i+shift)*rate/n,a:c})}
  return {peaks,peak,width:rate/x.length};
 }
-function subharmonicEvidence(s,f,k){
- if(!s.peak||f<s.width*2.2)return false;
- // Ignore spectral leakage around stronger components and require a peak which
- // is on the longer-period harmonic grid but not on the shorter-period grid.
- for(const p of s.peaks){const h=Math.round(p.f/f);if(h<1||h>9||h%k===0||Math.abs(p.f-h*f)>Math.max(s.width*.42,p.f*.012))continue;
-  if(s.peaks.some(q=>q.a>p.a*4&&Math.abs(q.f-p.f)<s.width*3.5))continue;
-  if(p.a>=s.peak*.025)return true;
- }return false;
-}
-function fundamentalPeriod(buffer,sr,seconds=.14){
- const factor=Math.max(1,Math.round(sr/24000)),rate=sr/factor,n=Math.min(Math.floor(buffer.length/factor),Math.round(rate*seconds)),x=new Float32Array(n),offset=buffer.length-n*factor;
- if(n<100)return null;let mean=0;for(let i=0;i<n;i++){let v=0;for(let j=0;j<factor;j++)v+=buffer[offset+i*factor+j];x[i]=v/factor;mean+=x[i]}mean/=n;for(let i=0;i<n;i++)x[i]-=mean;
- const lo=Math.max(3,Math.floor(rate/4200)),hi=Math.min(Math.floor(n/2)-2,Math.ceil(rate/30)),span=n-hi-1;if(hi<=lo||span<32)return null;
- const d=new Float64Array(hi+2);d[0]=1;let sum=0;
- for(let lag=1;lag<=hi+1;lag++){let v=0;for(let i=0;i<span;i+=2){const z=x[i]-x[i+lag];v+=z*z}sum+=v;d[lag]=sum?v*lag/sum:1}
- const minima=[];for(let i=lo;i<=hi;i++)if(d[i]<=d[i-1]&&d[i]<d[i+1])minima.push(i);
- const vertex=i=>{const l=d[i-1],c=d[i],r=d[i+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;return {period:i+shift,error:Math.max(0,c+.25*(r-l)*shift)}};
- const tau=minima.find(i=>d[i]<.24);if(tau===undefined)return null;
- let best=vertex(tau),spectrum=null;
- for(const m of minima){const v=vertex(m),ratio=v.period/best.period,k=Math.round(ratio);if(k<2||k>6||Math.abs(ratio-k)>.15||v.error>.18||v.error>best.error+.012)continue;
-  if(!spectrum)spectrum=pitchSpectrum(x,rate);
-  if(subharmonicEvidence(spectrum,rate/v.period,k))best=v;
+// Pitch candidates come from the observed partials; score their harmonic fit
+// and normalized time-domain periodicity independently. No fixed note/octave bias.
+function pitchGCD(a,b){while(b){const r=a%b;a=b;b=r}return a}
+function fundamentalPeriod(buffer,sr,seconds=.16){
+ const factor=Math.max(1,Math.floor(sr/22000)),rate=sr/factor,n=Math.min(Math.floor(buffer.length/factor),Math.round(rate*seconds)),x=new Float32Array(n),offset=buffer.length-n*factor;
+ if(n<128)return null;let mean=0;for(let i=0;i<n;i++){let v=0;for(let j=0;j<factor;j++)v+=buffer[offset+i*factor+j];x[i]=v/factor;mean+=x[i]}mean/=n;let energy=0;for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}if(energy/n<1e-10)return null;
+ const spectrum=pitchSpectrum(x,rate),width=spectrum.width;
+ const peaks=spectrum.peaks.filter(p=>p.f>=28&&p.f<=Math.min(8500,rate*.46)&&p.a>=spectrum.peak*.018).sort((a,b)=>b.a-a.a).filter((p,i,all)=>!all.slice(0,i).some(q=>q.a>p.a*5&&Math.abs(p.f-q.f)<width*3.2)).slice(0,18);
+ if(!peaks.length)return null;
+ const total=peaks.reduce((s,p)=>s+p.a,0),candidates=[];
+ for(const p of peaks.slice(0,8))for(let h=1;h<=12;h++){const f=p.f/h;if(f>=30&&f<=3500&&!candidates.some(q=>Math.abs(q/f-1)<.008))candidates.push(f)}
+ function fit(f){
+  let sum=0,weighted=0,order=0,gcd=0,strong=0,matched=0;
+  for(const p of peaks){const h=Math.round(p.f/f);if(h<1||h>24)continue;const err=Math.abs(p.f-h*f),tol=Math.max(width*.65,p.f*.018);if(err>tol)continue;
+   const w=p.a*(1-.35*(err/tol)**2);sum+=w;weighted+=w*p.f/h;order+=w*Math.log2(h);matched++;if(p.a>=spectrum.peak*.025){gcd=pitchGCD(gcd,h);strong++}
+  }
+  if(!sum||!strong||gcd!==1)return null;
+  return {f:weighted/sum,coverage:sum/total,order:order/sum,matched};
  }
- return {f:rate/best.period,confidence:clamp(1-best.error,0,1)}
+ function periodicity(f){const lag=rate/f,k=Math.floor(lag),a=lag-k;if(k<2||n-k<64)return 0;let cross=0,power=0;const begin=Math.max(0,n-Math.round(rate*.095)-k);for(let i=begin;i<n-k-1;i+=2){const y=x[i+k]*(1-a)+x[i+k+1]*a;cross+=x[i]*y;power+=x[i]*x[i]+y*y}return power?2*cross/power:0}
+ const fits=[];
+ for(const f of candidates){let r=fit(f);if(!r||r.coverage<.54)continue;r=fit(r.f);if(!r||r.coverage<.54)continue;const corr=periodicity(r.f);if(corr<.48)continue;const score=.72*r.coverage+.28*corr-.014*r.order;fits.push({...r,corr,score})}
+ fits.sort((a,b)=>b.score-a.score);if(!fits.length)return null;
+ const best=fits[0],confidence=clamp(.58*best.coverage+.42*best.corr,0,1);
+ if(confidence<.64)return null;
+ return {f:best.f,confidence}
 }
-function detectPitch(buffer,sr,shortOnly=false){const p=fundamentalPeriod(buffer,sr,shortOnly?.075:.14);if(!p||p.f<1100)return p;const precise=yin(buffer.subarray(Math.max(0,buffer.length-Math.round(sr*.045))),sr,Math.max(55,p.f*.85));if(precise&&Math.abs(Math.log2(precise.f/p.f))<.045)return precise;return p}
+function detectPitch(buffer,sr,shortOnly=false){return fundamentalPeriod(buffer,sr,shortOnly?.085:.16)}
 function detectPitchLong(buffer,sr){return fundamentalPeriod(buffer,sr,.17)}
 function syncEcho(){const track=stream?.getAudioTracks()[0];if(metroRunning||droneOn)return;if(!track||!track.applyConstraints)return;const enabled=metroRunning&&!$('follow').checked;echoQueue=echoQueue.catch(()=>{}).then(async()=>{if(track!==stream?.getAudioTracks()[0]||track.readyState==='ended')return;if(enabled!==(metroRunning&&!$('follow').checked))return;if(track.getSettings?.().echoCancellation===enabled)return;try{await track.applyConstraints({echoCancellation:enabled,noiseSuppression:false,autoGainControl:false,channelCount:1});}catch{}})}
 function micButtons(pending){$('audioInput').disabled=pending||!!stream||!routeInputs.some(d=>d.deviceId&&d.deviceId!=='default');$('audioRouteMic').disabled=false;$('audioRouteMic').textContent=pending?'準備をキャンセル':stream?'マイクを停止・入力を変更':'マイクを開始・機器を確認';for(const id of ['micStart','toneMic']){$(id).disabled=false;$(id).textContent=pending?'準備をキャンセル':stream?'マイクを停止':'マイクを開始'}}
@@ -265,7 +267,7 @@ function updateFollow(p,m,t,samples,db){
  if(p&&droneMidi!==null&&droneOsc&&dronePhase==='sound'&&p.confidence>=.80&&Math.abs(midi(p.f)-droneMidi)<.60){
   lastFollowConfirmed=t;followCandidate=null;if(followHeld){followHeld=false;updateDroneNote()}return
  }
- if(!p||p.confidence<.88||Math.abs(midi(p.f)-m)>.48){
+ if(!p||p.confidence<.74||Math.abs(midi(p.f)-m)>.49){
   if(followCandidate&&t-followCandidate.last>200)followCandidate=null;
   if($('follow').checked&&droneOsc&&t-lastFollowConfirmed>450&&!followHeld){followHeld=true;updateDroneNote()}
   return
@@ -341,7 +343,7 @@ function drawAnalysis(p,db,hz){const valid=history.length>=3;const ps=valid?sd(h
 // Keep the long-tone reference stable across brief pitch-boundary crossings.
 function longToneAnchor(last,pitch,t){return last&&t-last.t<=350&&Math.abs(pitch-last.m)<.75?last.m:Math.round(pitch)}
 function paintLiveSpectrum(t){if(!analysisLive||!stream||metroRunning||droneOn||t-analysisLive.t>130||t-lastSpectrumPaint<32)return;lastSpectrumPaint=t;drawSpectrum(analysisLive.hz,analysisLive.db,analysisLive.m,t)}
-function frame(t){if(!stream)return;raf=requestAnimationFrame(frame);if(t-lastDiagnostic>=1000){lastDiagnostic=t;if($('audioRoutes').open)$('audioDiagnostic').textContent='入力：'+(micContext?.state||'停止')+' / 出力：'+(ac?.state||'停止')+' / 基準音の開始 '+droneStarts+'・停止 '+droneStops+' / 出力中断 '+outputInterrupts+' / '+($('follow').checked?'連続':'スピーカー');}if(!analyser||!micContext||micContext.state!=='running')return;const interval=activeTab==='tone'?50:40;if(t-lastFrame<interval){if(activeTab==='tone')paintLiveSpectrum(t);return;}lastFrame=t;if(t<listenAfter||!speakerListen(t))return;analyser.getFloatTimeDomainData(buf);const guard=speakerPitchWindow();if(guard===false){waitForCleanAudio(t);return}lastCleanListen=t;const samples=guard||buf;let sq=0,peak=0;const count=Math.min(samples.length,Math.round(micContext.sampleRate*.072));for(let i=samples.length-count;i<samples.length;i++){const v=samples[i];sq+=v*v;peak=Math.max(peak,Math.abs(v))}const db=20*Math.log10(Math.max(1e-7,Math.sqrt(sq/count)));let p=db>(activeTab==='tone'?-60:-55)?detectPitch(samples,micContext.sampleRate,dronePhase==='quiet'&&!$('follow').checked):null;if(p&&((guard&&p.f*samples.length/micContext.sampleRate<3)||(droneOn&&p.confidence<.80)))p=null;const clean=!metroRunning&&!droneOn&&peak<.98;if(p&&peak<.98){lastPitch=p;lastValid=t;const m=Math.round(midi(p.f));lastMidi=m;showPitch(p,t);if(stableMidi===m&&t-lastStableEvidence<=650)stableCount++;else{stableMidi=m;stableCount=1}lastStableEvidence=t;updateFollow(p,m,t,samples,db);if(clean&&activeTab==='tone'){const pitch=midi(p.f),last=history.at(-1),anchor=longToneAnchor(last,pitch,t);if(last&&(anchor!==last.m||t-last.t>350))history=[];history.push({t,m:anchor,c:100*(pitch-anchor),db});analysisLive={t,hz:p.f,db,m:anchor};}}else{analysisLive=null;stableCount=0;updateFollow(null,null,t,null,db);if(t-lastValid>(guard?650:350)||peak>=.98){lastMidi=lastPitch=null;clearDisplay();history=[];}}if(!clean){history=[];analysisLive=null;}history=history.filter(v=>t-v.t<=2000);$('analysisStatus').textContent=metroRunning?'メトロノームの音が混ざるため音質分析を停止中':droneOn?'基準音が混ざるため音質分析を停止中':peak>=.98?'入力が大きすぎます。端末を離してください。':p?'測定中：'+noteLabel(Math.round(midi(p.f))):'音を出してください';if(activeTab==='tone'){drawAnalysis(clean?p:null,clean?db:null,clean&&p?p.f:null);paintLiveSpectrum(t)}}
+function frame(t){if(!stream)return;raf=requestAnimationFrame(frame);if(t-lastDiagnostic>=1000){lastDiagnostic=t;if($('audioRoutes').open)$('audioDiagnostic').textContent='入力：'+(micContext?.state||'停止')+' / 出力：'+(ac?.state||'停止')+' / 基準音の開始 '+droneStarts+'・停止 '+droneStops+' / 出力中断 '+outputInterrupts+' / '+($('follow').checked?'連続':'スピーカー');}if(!analyser||!micContext||micContext.state!=='running')return;const interval=activeTab==='tone'?50:40;if(t-lastFrame<interval){if(activeTab==='tone')paintLiveSpectrum(t);return;}lastFrame=t;if(t<listenAfter||!speakerListen(t))return;analyser.getFloatTimeDomainData(buf);const guard=speakerPitchWindow();if(guard===false){waitForCleanAudio(t);return}lastCleanListen=t;const samples=guard||buf;let sq=0,peak=0;const count=Math.min(samples.length,Math.round(micContext.sampleRate*.072));for(let i=samples.length-count;i<samples.length;i++){const v=samples[i];sq+=v*v;peak=Math.max(peak,Math.abs(v))}const db=20*Math.log10(Math.max(1e-7,Math.sqrt(sq/count)));let p=db>-76?detectPitch(samples,micContext.sampleRate,dronePhase==='quiet'&&!$('follow').checked):null;if(p&&((guard&&p.f*samples.length/micContext.sampleRate<3)||p.confidence<.68))p=null;const clean=!metroRunning&&!droneOn&&peak<.98;if(p){lastPitch=p;lastValid=t;const m=Math.round(midi(p.f));lastMidi=m;showPitch(p,t);if(stableMidi===m&&t-lastStableEvidence<=650)stableCount++;else{stableMidi=m;stableCount=1}lastStableEvidence=t;updateFollow(p,m,t,samples,db);if(clean&&activeTab==='tone'){const pitch=midi(p.f),last=history.at(-1),anchor=longToneAnchor(last,pitch,t);if(last&&(anchor!==last.m||t-last.t>350))history=[];history.push({t,m:anchor,c:100*(pitch-anchor),db});analysisLive={t,hz:p.f,db,m:anchor};}}else{analysisLive=null;stableCount=0;updateFollow(null,null,t,null,db);if(t-lastValid>(guard?900:650)){lastMidi=lastPitch=null;clearDisplay();history=[];}}if(!clean){history=[];analysisLive=null;}history=history.filter(v=>t-v.t<=2000);$('analysisStatus').textContent=metroRunning?'メトロノームの音が混ざるため音質分析を停止中':droneOn?'基準音が混ざるため音質分析を停止中':peak>=.98?'入力が大きすぎます。端末を離してください。':p?'測定中：'+noteLabel(Math.round(midi(p.f))):'音を出してください';if(activeTab==='tone'){drawAnalysis(clean?p:null,clean?db:null,clean&&p?p.f:null);paintLiveSpectrum(t)}}
 $('changeInstrument').onclick=()=>{document.querySelector('[data-tab=tuner]').click();$('instrument').focus()};$('clear').onclick=()=>{analysisLive=null;history=[];spectralHistory=[];latestSpectrum=null;attackResult=null;resetAttack();$('attackMs').textContent='—';$('attackStatus').textContent='一度静かにしてから音を出してください。';drawAnalysis(null,null,null)};for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{analysisLive=null;activeTab=b.dataset.tab;for(const x of document.querySelectorAll('nav button'))x.classList.toggle('active',x===b);for(const s of document.querySelectorAll('main>section'))s.hidden=s.id!==activeTab;if(activeTab==='tone'){if(droneOn||dronePending)stopDrone();if(stream&&micContext&&!envelopeNode)void startEnvelope().catch(()=>{});history=[];spectralHistory=[];latestSpectrum=null;resetAttack();drawAnalysis(null,null,null);drawAttack()}else{stopEnvelope();spectralHistory=[];latestSpectrum=null;refreshReference();resetAttack()}if(activeTab==='tuner'){updateNotationLabels();if(lastPitch)showPitch(lastPitch,performance.now(),true)}};
 
 // Staff: diatonic positions, accidentals, ledger lines. Middle C = MIDI 60.
