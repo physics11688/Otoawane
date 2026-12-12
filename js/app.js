@@ -254,13 +254,40 @@ function candidateAutocorrelation(buffer,sr,seconds,instrument){
  const best=peaks.find(p=>p.error<.10)||peaks.sort((a,b)=>a.error-b.error)[0];return best&&best.error<.33?{f:best.f,confidence:1-best.error}:null;
 }
 
+function bandPitch(w,sr,instrument,mode){
+ const n=w.length, min=instrument==='oboe'?215:145,max=instrument==='oboe'?2200:1800;
+ const sp=pitchSpectrum(w,sr),width=sp.width,top=sp.peak;
+ const peaks=sp.peaks.filter(p=>p.f>=min*.85&&p.f<=Math.min(11000,sr*.45)&&p.a>=top*.035).sort((a,b)=>b.a-a.a).slice(0,24);
+ if(!peaks.length)return null;
+ const candidates=[];for(const p of peaks.slice(0,10))for(let h=1;h<=16;h++){let f=p.f/h;if(f>=min&&f<=max&&!candidates.some(q=>Math.abs(q/f-1)<.006))candidates.push(f)}
+ // Compare spectral evidence for integer harmonics, allowing a weak fundamental.
+ function fit(f){const bins=new Map();for(const p of peaks){const h=Math.round(p.f/f),tol=Math.max(width*.8,p.f*.008),err=Math.abs(p.f-h*f);if(h<1||h>24||err>tol)continue;const weight=p.a*p.a*(1-.5*(err/tol)**2);if(!bins.has(h)||bins.get(h).weight<weight)bins.set(h,{p,weight})}
+ let sum=0,weighted=0,gcd=0,order=0,odd=0;
+ for(const [h,{p,weight}] of bins){sum+=weight;weighted+=weight*p.f/h;order+=weight*Math.log2(h);if(h%2)odd+=weight;if(p.a>=top*.06)gcd=pitchGCD(gcd,h)}
+ if(!sum||gcd!==1)return null;return {f:weighted/sum,energy:sum,order:order/sum,odd:odd/sum,count:bins.size}}
+ const total=peaks.reduce((s,p)=>s+p.a*p.a,0);let best=null;
+ for(const f of candidates){let q=fit(f);if(!q)continue;q=fit(q.f);if(!q)continue;const coverage=q.energy/total;if(coverage<.45)continue;
+ const score=coverage-(mode==='spectralStrong'?.055:.025)*q.order;
+ if(!best||score>best.score)best={...q,coverage,score}}
+ if(!best)return null;
+ // Lag correlation is evaluated after a low-pass filter, not on aliased samples.
+ let y=w;if(mode==='filtered'||mode==='filteredHybrid'){
+  y=new Float32Array(n);const cutoff=Math.min(8000,Math.max(1800,best.f*8)),a=1-Math.exp(-2*Math.PI*cutoff/sr);let v=0,z=0;
+  for(let i=0;i<n;i++){v+=a*(w[i]-v);z+=a*(v-z);y[i]=z}
+ }
+ const lag=sr/best.f,k=Math.floor(lag),a=lag-k;let xy=0,power=0;for(let i=Math.max(0,n-Math.round(sr*.10)-k);i<n-k-1;i+=2){const b=y[i+k]*(1-a)+y[i+k+1]*a;xy+=y[i]*b;power+=y[i]*y[i]+b*b}
+ const corr=power?2*xy/power:0;if(corr<.24)return null;
+ const confidence=clamp(.68*best.coverage+.32*corr,0,1);
+ return confidence>=.68?{f:best.f,confidence}:null
+}
+
 function detectPitch(buffer,sr,shortOnly=false,instrument=''){
  const seconds=shortOnly?.085:.16;
  if(isClarinet(instrument))return clarinetPeriod(buffer,sr,seconds,instrument);
  // Keep the original detector for shortened speaker-mode analysis windows.
  if(!shortOnly){
   if(instrument==='flute')return candidateWindPeriod(buffer,sr,seconds,instrument,1);
-  if(instrument==='oboe')return candidateAutocorrelation(buffer,sr,seconds,instrument);
+  if(instrument==='oboe'||instrument==='bb-trumpet')return bandPitch(buffer,sr,instrument,'filtered');
   if(instrument==='tuba'){
    const p=candidateWindPeriod(buffer,sr,seconds,instrument,0),y=candidateAutocorrelation(buffer,sr,seconds,instrument);
    if(!p)return y;if(!y)return p;if(Math.abs(Math.log2(p.f/y.f))<.03)return p;return y.confidence>.91?y:p;
