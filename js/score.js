@@ -400,10 +400,10 @@ function transposeExcerpt(entry,from,bars,concert,trans,oct,octaves){
  return {root,sig,kind,measures,meter:entry.meter,feel:'original',credit:entry.composer+' ／ '+entry.title+' ／ 原譜の通し小節 '+(entry.start+from)+'–'+(entry.start+from+bars-1)+' ／ '+(entry.modeKnown?'原調の長短を保持':'調号基準で移調（長短未指定）'),entry,from};
 }
 const seenWorks=new Set();
-function selectRealExcerpt(data,group,meter,bars,concert,trans,oct,octaves,pattern,rng=Math.random,previous=null){
+function selectRealExcerpt(data,group,meter,bars,concert,trans,oct,octaves,pattern,rng=Math.random,previous=null,workFilter='all'){
  const byWork=new Map();
  for(const entry of data.entries){
-  if(group!=='all'&&entry.group!==group||meter!=='all'&&entry.meter.join('/')!==meter)continue;
+  if(group!=='all'&&entry.group!==group||meter!=='all'&&entry.meter.join('/')!==meter||workFilter!=='all'&&entry.source!==workFilter)continue;
   for(let from=0;from<=entry.bars.length-bars;from++){
    const flat=entry.bars.slice(from,from+bars).flat(),notes=flat.filter(n=>n[0]!==null);
    if(notes.length<4||Math.max(...notes.map(n=>n[0]))-Math.min(...notes.map(n=>n[0]))>12*octaves||(flat[0][3]&1)||(flat.at(-1)[3]&2))continue;
@@ -435,6 +435,13 @@ function selectRealExcerpt(data,group,meter,bars,concert,trans,oct,octaves,patte
  }
  throw Error('条件に合う原曲フレーズがありません。小節数・音域・音の動きを変えてください。');
 }
+function updateWorkChoices(){
+ if(!excerptLibrary)return;
+ const group=$s('scoreCorpusGroup').value||'all',meter=$s('scoreCorpusMeter').value||'all',old=$s('scoreCorpusWork').value||'all',works=new Map();
+ for(const e of excerptLibrary.entries)if((group==='all'||e.group===group)&&(meter==='all'||e.meter.join('/')===meter))works.set(e.source,e);
+ $s('scoreCorpusWork').innerHTML='<option value="all">おまかせ</option>'+[...works.values()].sort((a,b)=>(a.composer+a.title).localeCompare(b.composer+b.title)).map(e=>'<option value="'+esc(e.source)+'">'+esc(e.composer+'：'+e.title)+'</option>').join('');
+ if(old==='all'||works.has(old))$s('scoreCorpusWork').value=old;
+}
 async function loadExcerptLibrary(){
  if(excerptLibrary)return excerptLibrary;
  if(!excerptLoading)excerptLoading=Promise.all(['seed.json','library.json'].map(name=>fetch('assets/score-library/'+name,{cache:'no-cache'}).then(r=>r.ok?r.json():null).catch(()=>null))).then(models=>{
@@ -446,7 +453,7 @@ async function loadExcerptLibrary(){
   excerptLibrary={entries:[...entries.values()]};
   const groups=[...new Set(excerptLibrary.entries.map(e=>e.group))];
   $s('scoreCorpusGroup').innerHTML='<option value="all">すべてのジャンル</option>'+groups.map(k=>'<option value="'+esc(k)+'">'+esc(GROUP_NAMES[k]||k)+'</option>').join('');
-  const works=new Set(excerptLibrary.entries.map(e=>e.source)).size,bars=excerptLibrary.entries.reduce((n,e)=>n+e.bars.length,0);
+  updateWorkChoices();const works=new Set(excerptLibrary.entries.map(e=>e.source)).size,bars=excerptLibrary.entries.reduce((n,e)=>n+e.bars.length,0);
   $s('scoreCorpusStatus').textContent='収録済み：'+works+'曲・'+bars+'小節（原曲データ）';return excerptLibrary;
  }).catch(e=>{excerptLoading=null;$s('scoreCorpusStatus').textContent=e.message;throw e});
  return excerptLoading;
@@ -478,9 +485,9 @@ function rebuild(){
  let result;
  try{
  if(corpus){
-  const group=$s('scoreCorpusGroup').value,meter=$s('scoreCorpusMeter').value||'all',bars=+$s('scoreBars').value,range=+$s('scoreRange').value,pattern=$s('scorePattern').value,filter=[group,meter,bars,range,pattern].join('|');
+  const group=$s('scoreCorpusGroup').value,meter=$s('scoreCorpusMeter').value||'all',work=$s('scoreCorpusWork').value||'all',bars=+$s('scoreBars').value,range=+$s('scoreRange').value,pattern=$s('scorePattern').value,filter=[group,meter,work,bars,range,pattern].join('|');
   if(filter!==lastExcerptFilter){selectedExcerpt=null;lastExcerptFilter=filter;}
-  result=selectRealExcerpt(excerptLibrary,group,meter,bars,v.concert,v.trans,v.oct,range,pattern,Math.random,selectedExcerpt);
+  result=selectRealExcerpt(excerptLibrary,group,meter,bars,v.concert,v.trans,v.oct,range,pattern,Math.random,selectedExcerpt,work);
   selectedExcerpt=result.id;$s('scoreScale').value=result.kind;v.kind=result.kind;
   const link=$s('scoreSourceLink');link.href=result.entry.source;link.textContent='原曲・出典を開く（'+result.entry.license+'）';link.hidden=false;
  }else result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style,$s('scoreForm').value,$s('scoreChromatic').value||'auto'):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
@@ -553,7 +560,8 @@ async function playScore(){
 }
 $s('scoreKey').innerHTML=KEYS.map((n,i)=>'<option value="'+i+'">'+label(n)+'</option>').join('');
 $s('scoreScale').innerHTML=Object.entries(SCALES).map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('');
-for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange','scoreForm','scoreChromatic','scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',rebuild);
+for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange','scoreForm','scoreChromatic','scoreCorpusWork'])$s(id).addEventListener('change',rebuild);
+for(const id of ['scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',()=>{updateWorkChoices();rebuild()});
 $s('scoreForm').innerHTML='<option value="auto">おまかせ（毎回変化）</option>'+Object.entries(FORMS).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('');
 $s('scoreStyle').innerHTML='<optgroup label="オリジナルの様式">'+Object.entries(STYLES).filter(([k,v])=>!v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup><optgroup label="名曲のモチーフ・変奏">'+Object.entries(STYLES).filter(([k,v])=>v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup>';
 $s('scoreStyle').addEventListener('change',()=>{const style=STYLES[$s('scoreStyle').value];if(style.scale)$s('scoreScale').value=style.scale;rebuild()});
