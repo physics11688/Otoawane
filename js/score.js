@@ -33,6 +33,9 @@ const MINORS=new Set(['naturalMinor','harmonicMinor','melodicMinor','blues','min
 const OFFSETS={C:0,Bb:2,Eb:9,F:7};
 const accText=a=>a===-2?'𝄫':a===-1?'♭':a===0?'♮':a===1?'♯':'𝄪';
 const label=n=>n.replace('#','♯').replace('b','♭');
+const SOLFEGE=['ド','レ','ミ','ファ','ソ','ラ','シ'];
+const writtenKeyLabel=k=>SOLFEGE[LETTERS.indexOf(k[0])]+label(k.slice(1));
+const writtenScoreName=n=>SOLFEGE[n.letter]+(n.acc?accText(n.acc):'')+n.oct;
 function parseKey(s){const l=LETTERS.indexOf(s[0]);return {letter:l,pc:mod(NAT[l]+(s[1]==='#'?1:s[1]==='b'?-1:0),12)}}
 function spelled(midi,diatonic){const l=mod(diatonic,7),oct=Math.floor(diatonic/7),acc=midi-(12*(oct+1)+NAT[l]);if(Math.abs(acc)>2)throw Error('Unsupported accidental '+midi+'/'+diatonic);return {midi,d:diatonic,acc,letter:l,oct,name:LETTERS[l]+(acc?accText(acc):'')+oct}}
 function rootFor(concert,trans,oct,kind){const pc=mod(concert+OFFSETS[trans],12),key=(MINORS.has(kind)?MINOR_KEYS:KEYS)[pc],p=parseKey(key);return {midi:12*(oct+1)+pc,d:oct*7+p.letter,key}}
@@ -214,17 +217,17 @@ function rebuild(explicitDelta=null){
   const link=$s('scoreSourceLink');link.href=result.entry.source;link.textContent='原曲・出典を開く（'+result.entry.license+'）';link.hidden=false;
  }else result=makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
  }catch(e){current=null;$s('scorePaper').innerHTML='';$s('scoreStatus').textContent=e.message;updatePitchControls();return}
- current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=(corpus&&!result.entry.modeKnown?'調号基準（長短未指定）':SCALES[v.kind][0])+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(corpus?'原曲抜粋 '+result.meter.join('/'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
+ current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=(corpus&&!result.entry.modeKnown?'調号基準（長短未指定）':SCALES[v.kind][0])+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+writtenKeyLabel(result.root.key)+' ／ '+(corpus?'原曲抜粋 '+result.meter.join('/'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
  const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];
  $s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';
- $s('scoreNotes').textContent=practice?result.credit:result.notes.map(n=>n.name).join(' – ');
+ $s('scoreNotes').textContent=practice?result.credit:result.notes.map(writtenScoreName).join(' – ');
  updatePitchControls();renderScore();
 }
 function updatePitchControls(){
  const controls=$s('scorePitchControls');controls.hidden=!current?.practice;
  if(!current?.practice)return;
  const pitches=current.measures.flat().filter(n=>!n.rest).sort((a,b)=>a.midi-b.midi);
- $s('scorePitchSummary').textContent='記譜音域：'+pitches[0].name+' – '+pitches.at(-1).name;
+ $s('scorePitchSummary').textContent='記譜音域：'+writtenScoreName(pitches[0])+' – '+writtenScoreName(pitches.at(-1));
  $s('scoreOctDown').disabled=+$s('scoreOct').value<=1||pitches[0].midi-12<12;
  $s('scoreOctUp').disabled=+$s('scoreOct').value>=5||pitches.at(-1).midi+12>119;
  $s('scoreSemiDown').disabled=pitches[0].midi<=12;
