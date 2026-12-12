@@ -220,7 +220,54 @@ function clarinetPeriod(buffer,sr,seconds,instrument){
  return {f:best.f,confidence}
 }
 function isClarinet(instrument){return ['bb-clarinet','eb-clarinet','bass-clarinet'].includes(instrument)}
-function detectPitch(buffer,sr,shortOnly=false,instrument=''){const seconds=shortOnly?.085:.16;return isClarinet(instrument)?clarinetPeriod(buffer,sr,seconds,instrument):fundamentalPeriod(buffer,sr,seconds)}
+function candidateWindPeriod(buffer,sr,seconds,instrument,variant=0){
+ const minHz=instrument==='flute'?245:instrument==='oboe'?215:instrument==='tuba'?27:30,maxHz=instrument==='flute'?3500:instrument==='oboe'?2200:1100;const factor=1,rate=sr/factor,n=Math.min(Math.floor(buffer.length/factor),Math.round(rate*seconds)),x=new Float32Array(n),offset=buffer.length-n*factor;
+ if(n<128)return null;let mean=0;for(let i=0;i<n;i++){let v=0;for(let j=0;j<factor;j++)v+=buffer[offset+i*factor+j];x[i]=v/factor;mean+=x[i]}mean/=n;let energy=0;for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}if(energy/n<1e-10)return null;
+ const spectrum=pitchSpectrum(x,rate),width=spectrum.width;
+ const peaks=spectrum.peaks.filter(p=>p.f>=minHz*.85&&p.f<=Math.min(12000,rate*.46)&&p.a>=spectrum.peak*.018).sort((a,b)=>b.a-a.a).filter((p,i,all)=>!all.slice(0,i).some(q=>q.a>p.a*5&&Math.abs(p.f-q.f)<width*3.2)).slice(0,18);
+ if(!peaks.length)return null;
+ const total=peaks.reduce((s,p)=>s+p.a,0),candidates=[];
+ for(const p of peaks.slice(0,8))for(let h=1;h<=12;h++){const f=p.f/h;if(f>=minHz&&f<=maxHz&&!candidates.some(q=>Math.abs(q/f-1)<.008))candidates.push(f)}
+ function fit(f){
+  let sum=0,weighted=0,order=0,gcd=0,strong=0,matched=0,odd=0,first=0;const harmonics=new Map();
+  for(const p of peaks){const h=Math.round(p.f/f);if(h<1||h>24)continue;const err=Math.abs(p.f-h*f),tol=Math.max(width*(instrument==='tuba'?.75:.55),p.f*(variant===2?.018:.009));if(err>tol)continue;
+   const w=p.a*(1-.35*(err/tol)**2);if(!harmonics.has(h)||harmonics.get(h).w<w)harmonics.set(h,{p,w});
+  }
+  for(const [h,{p,w}] of harmonics){sum+=w;weighted+=w*p.f/h;order+=w*Math.log2(h);matched++;if(h%2)odd+=w;if(h===1)first=p.a/spectrum.peak;if(p.a>=spectrum.peak*(variant===1?.075:variant===2?.025:.04)){gcd=pitchGCD(gcd,h);strong++}}if(!sum||!strong||gcd!==1)return null;
+  return {f:weighted/sum,coverage:sum/total,order:order/sum,matched,odd:odd/sum,first};
+ }
+ function periodicity(f){const lag=rate/f,k=Math.floor(lag),a=lag-k;if(k<2||n-k<64)return 0;let cross=0,power=0;const begin=Math.max(0,n-Math.round(rate*.095)-k);for(let i=begin;i<n-k-1;i+=3){const y=x[i+k]*(1-a)+x[i+k+1]*a;cross+=x[i]*y;power+=x[i]*x[i]+y*y}return power?2*cross/power:0}
+ const fits=[];
+ for(const f of candidates){let r=fit(f);if(!r||r.coverage<.54)continue;r=fit(r.f);if(!r||r.coverage<.54)continue;const corr=periodicity(r.f);if(corr<.48)continue;const score=.72*r.coverage+.28*corr-(variant===1?.035:.014)*r.order+(instrument==='flute'?.025:instrument==='oboe'?.012:.004)*Math.sqrt(r.first);fits.push({...r,corr,score})}
+ fits.sort((a,b)=>b.score-a.score);if(!fits.length)return null;
+ const best=fits[0],confidence=clamp(.58*best.coverage+.42*best.corr,0,1);
+ if(confidence<.64)return null;
+ return {f:best.f,confidence}
+}
+
+function candidateAutocorrelation(buffer,sr,seconds,instrument){
+ const min=instrument==='flute'?245:instrument==='oboe'?215:27,max=instrument==='flute'?3500:instrument==='oboe'?2200:1100;
+ const n=Math.min(buffer.length,Math.round(sr*seconds)),x=buffer.subarray(buffer.length-n),maxLag=Math.min(Math.ceil(sr/min),Math.floor(n*.55)),minLag=Math.max(2,Math.floor(sr/max)),span=n-maxLag-2;
+ if(span<100)return null;const vals=new Float64Array(maxLag+2);let sum=0;
+ for(let k=1;k<=maxLag+1;k++){let e=0;for(let j=0;j<span;j+=3){const d=x[j]-x[j+k];e+=d*d}sum+=e;vals[k]=sum?e*k/sum:1}
+ const peaks=[];for(let k=minLag;k<=maxLag;k++)if(vals[k]<vals[k-1]&&vals[k]<=vals[k+1]){const a=vals[k-1],b=vals[k],c=vals[k+1],d=a-2*b+c;const delta=d?clamp((a-c)/2/d,-.5,.5):0;peaks.push({f:sr/(k+delta),error:b})}
+ const best=peaks.find(p=>p.error<.10)||peaks.sort((a,b)=>a.error-b.error)[0];return best&&best.error<.33?{f:best.f,confidence:1-best.error}:null;
+}
+
+function detectPitch(buffer,sr,shortOnly=false,instrument=''){
+ const seconds=shortOnly?.085:.16;
+ if(isClarinet(instrument))return clarinetPeriod(buffer,sr,seconds,instrument);
+ // Keep the original detector for shortened speaker-mode analysis windows.
+ if(!shortOnly){
+  if(instrument==='flute')return candidateWindPeriod(buffer,sr,seconds,instrument,1);
+  if(instrument==='oboe')return candidateAutocorrelation(buffer,sr,seconds,instrument);
+  if(instrument==='tuba'){
+   const p=candidateWindPeriod(buffer,sr,seconds,instrument,0),y=candidateAutocorrelation(buffer,sr,seconds,instrument);
+   if(!p)return y;if(!y)return p;if(Math.abs(Math.log2(p.f/y.f))<.03)return p;return y.confidence>.91?y:p;
+  }
+ }
+ return fundamentalPeriod(buffer,sr,seconds)
+}
 function detectPitchLong(buffer,sr){return fundamentalPeriod(buffer,sr,.17)}
 function syncEcho(){const track=stream?.getAudioTracks()[0];if(metroRunning||droneOn)return;if(!track||!track.applyConstraints)return;const enabled=metroRunning&&!$('follow').checked;echoQueue=echoQueue.catch(()=>{}).then(async()=>{if(track!==stream?.getAudioTracks()[0]||track.readyState==='ended')return;if(enabled!==(metroRunning&&!$('follow').checked))return;if(track.getSettings?.().echoCancellation===enabled)return;try{await track.applyConstraints({echoCancellation:enabled,noiseSuppression:false,autoGainControl:false,channelCount:1});}catch{}})}
 function micButtons(pending){$('audioInput').disabled=pending||!!stream||!routeInputs.some(d=>d.deviceId&&d.deviceId!=='default');$('audioRouteMic').disabled=false;$('audioRouteMic').textContent=pending?'準備をキャンセル':stream?'マイクを停止・入力を変更':'マイクを開始・機器を確認';for(const id of ['micStart','toneMic']){$(id).disabled=false;$(id).textContent=pending?'準備をキャンセル':stream?'マイクを停止':'マイクを開始'}}
