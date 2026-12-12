@@ -1,0 +1,21 @@
+name: Clarinet recording pitch validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'js/app.js'
+      - 'scripts/prepare_clarinet_test.py'
+      - 'scripts/test_clarinet_recordings.cjs'
+      - '.github/workflows/clarinet-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download labelled clarinet recordings
+        run: python3 scripts/prepare_clarinet_test.py
+      - name: Evaluate actual pitch detector
+        run: node scripts/test_clarinet_recordings.cjs
