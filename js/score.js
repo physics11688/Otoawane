@@ -289,20 +289,55 @@ function renderScore(){
  markup+='<svg class="score-system" role="img" aria-label="第'+(r+1)+'小節から" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">'+m+'</svg>';
  }host.innerHTML=markup;
 }
-function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scoreStop').disabled=true;document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
-// Bass notes retain their fundamental; integer harmonics improve pitch cues on small speakers.
-function scoreHarmonics(hz){
- if(hz>=220)return null;
- const amount=Math.min(1,Math.max(0,(220-hz)/120));
- const base=[0,1,0,1/9,0,1/25,0,1/49,0,1/81,0,1/121,0];
- const rich=[0,1,.84,.72,.60,.48,.38,.30,.24,.19,.15,.12,.095];
- return Float32Array.from(base,(v,i)=>i===0?0:v*(1-amount)+rich[i]*amount);
+function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scoreStop').disabled=true;$s('scoreAudioInfo').textContent='';document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
+// A periodic tone at the actual fundamental, with consecutive harmonics in
+// the midrange. Phase spreading reduces the crest factor; no octave substitution.
+function scoreWave(hz,sampleRate){
+ const count=Math.min(64,Math.floor(Math.min(5000,sampleRate*.42)/hz));
+ const real=new Float32Array(count+1),imag=new Float32Array(count+1);
+ const bass=Math.min(1,Math.max(0,(300-hz)/170));
+ for(let k=1;k<=count;k++){
+  const f=k*hz;
+  const mid=Math.exp(-.5*(Math.log(f/720)/.72)**2);
+  const amp=k===1?.85:((1-bass)*.40/k+bass*(.13/k+.72*mid*Math.min(1,150/hz)));
+  const phase=k===1?0:Math.PI*k*(k-1)/Math.max(1,count);
+  real[k]=amp*Math.sin(phase);imag[k]=amp*Math.cos(phase);
+ }
+ return {real,imag};
+}
+function scorePlaybackPitch(midi,trans,mode){
+ return midi-OFFSETS[trans]+(mode==='octave'?12:0);
+}
+function createScoreVoice(ctx,hz,mode,waves){
+ const o=ctx.createOscillator();o.frequency.value=hz;
+ if(mode==='plain'){o.type='triangle';return o;}
+ // Sawtooth fallback still has all integer harmonics if PeriodicWave is unavailable.
+ o.type='sawtooth';
+ if(typeof ctx.createPeriodicWave==='function'&&typeof o.setPeriodicWave==='function'){
+  try{
+   if(!waves.has(hz)){const {real,imag}=scoreWave(hz,ctx.sampleRate);waves.set(hz,ctx.createPeriodicWave(real,imag))}
+   o.setPeriodicWave(waves.get(hz));
+  }catch(e){console.warn('Score wave fallback',e);}
+ }
+ return o;
 }
 async function playScore(){
  if(playing){stopScore();return}if(!current)return;if(current.practice&&!validDisplayedExcerpt(current)){$s('scoreStatus').textContent='長い休止区間があるため再生できません。';return;}
  stopScore();const gen=++playGeneration;playing=true;$s('scorePlay').textContent='再生中';$s('scoreStop').disabled=false;
- try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration||activeTab!=='score'||document.hidden)return;const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08,events=current.measures.flat();const timeline=scoreTimeline(current.measures,current.feel),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit})),waves=new Map();
- for(const n of timeline.attacks){const t=start+n.start*unit,duration=(n.end-n.start)*unit;const o=ctx.createOscillator(),g=ctx.createGain();const hz=freq(n.midi-OFFSETS[current.trans]);o.frequency.value=hz;o.type='triangle';const harmonics=scoreHarmonics(hz);if(harmonics&&typeof ctx.createPeriodicWave==='function'){if(!waves.has(hz))waves.set(hz,ctx.createPeriodicWave(new Float32Array(harmonics.length),harmonics));o.setPeriodicWave(waves.get(hz));}const level=harmonics?.length? .22+.12*Math.min(1,Math.max(0,(220-hz)/120)):.22;const attack=Math.min(.012,duration*.2),releaseStart=duration*.88;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+attack);g.gain.setValueAtTime(level,t+releaseStart);g.gain.linearRampToValueAtTime(0,t+duration);o.connect(g);g.connect(master);o.start(t);o.stop(t+duration);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o)}
+ try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration)return;if(activeTab!=='score'||document.hidden){stopScore();return}if(ctx.state!=='running')throw Error('音声出力が停止しています。もう一度再生してください。');const mode=$s('scoreSound').value||'enhanced';const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08,events=current.measures.flat();const timeline=scoreTimeline(current.measures,current.feel),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit})),waves=new Map();
+ if(!timeline.attacks.length)throw Error('再生する音符がありません。');
+ const volume=Math.max(0,Math.min(1,+$s('scoreVolume').value/100));
+ for(const n of timeline.attacks){
+  const t=start+n.start*unit,duration=(n.end-n.start)*unit,hz=freq(scorePlaybackPitch(n.midi,current.trans,mode));
+  if(!Number.isFinite(hz)||hz<=0)throw Error('音高が不正です。');
+  const o=createScoreVoice(ctx,hz,mode,waves),g=ctx.createGain(),level=volume*(mode==='plain'?.65:hz<300?.86:.65);
+  const attack=Math.min(.012,duration*.15),release=Math.min(.035,duration*.18);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+attack);g.gain.setValueAtTime(level,t+duration-release);g.gain.linearRampToValueAtTime(0,t+duration);
+  o.connect(g);g.connect(master);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o);o.start(t);o.stop(t+duration);
+ }
+ const hzList=timeline.attacks.map(n=>freq(scorePlaybackPitch(n.midi,current.trans,mode)));
+ $s('scoreAudioInfo').textContent='再生中：'+Math.min(...hzList).toFixed(1)+'–'+Math.max(...hzList).toFixed(1)+' Hz'+(mode==='octave'?'（聞き取り用＋1オクターブ）':'（実音）');
+
  let last=-1;const tick=()=>{if(gen!==playGeneration)return;const t=ctx.currentTime;if(t>=start+elapsed){stopScore();return}const i=intervals.findIndex(v=>t>=v.start&&t<v.end);if(i!==last){document.querySelector('#scorePaper .score-playing')?.classList.remove('score-playing');if(i>=0)document.querySelector('[data-score-event="'+i+'"]')?.classList.add('score-playing');last=i}playRaf=requestAnimationFrame(tick)};playRaf=requestAnimationFrame(tick);
  }catch(e){if(gen===playGeneration){stopScore();$s('scoreStatus').textContent=e.message}}
 }
@@ -312,7 +347,7 @@ for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','sc
 for(const id of ['scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',()=>{updateWorkChoices();rebuild()});
 $s('scoreClef').addEventListener('change',()=>{$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
 $s('scoreOctDown').onclick=()=>changePitch(0,-1);$s('scoreOctUp').onclick=()=>changePitch(0,1);$s('scoreSemiDown').onclick=()=>changePitch(-1,0);$s('scoreSemiUp').onclick=()=>changePitch(1,0);
-$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scorePlay').onclick=playScore;$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{stopScore();window.print()};
+$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound').addEventListener('change',stopScore);$s('scoreVolume').addEventListener('input',()=>{$s('scoreVolumeText').textContent=$s('scoreVolume').value+'%';if(playing)stopScore()});$s('scorePlay').onclick=playScore;$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{stopScore();window.print()};
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current)rebuild();else renderScore()}else stopScore()}));
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(activeTab==='score'){stopScore();renderScore()}},120)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScore()});window.addEventListener('pagehide',stopScore);
