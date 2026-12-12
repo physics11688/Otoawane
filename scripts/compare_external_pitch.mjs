@@ -8,7 +8,7 @@ import swipe from '@audio/pitch-swipe';
 const app=fs.readFileSync('js/app.js','utf8');
 const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSpectrum('),app.indexOf('function syncEcho('))+';return detectPitch')();
 const sr=48000,N=8192,mpm=PitchDetector.forFloat32Array(N),yin=Pitchfinder.YIN({sampleRate:sr});
-function swipeHz(v){return typeof v==='number'?v:Array.isArray(v)?v[0]:v?.frequency??v?.pitch??v?.f0??v?.hz??v?.f}
+function swipeHz(v){return typeof v==='number'?v:Array.isArray(v)?v[0]:v?.freq??v?.frequency??v?.pitch??v?.f0??v?.hz??v?.f}
 const modes={
  otoawane:(w,i)=>{const p=detect(w,sr,false,i);return p&&p.confidence>=.68?p.f:null},
  pitchy:w=>{const [f,c]=mpm.findPitch(w,sr);return c>=.8?f:null},
