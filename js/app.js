@@ -17,7 +17,7 @@ function routeOptions(select,devices,selected,label){
 function routeTrackStatus(){
  const track=stream?.getAudioTracks()[0],settings=track?.getSettings?.()||{};
  const label=track?.label||routeInputs.find(d=>d.deviceId&&d.deviceId===settings.deviceId)?.label;
- $('audioInputStatus').textContent=track?'使用中（ブラウザ報告）：'+(label||'マイク名は取得できません')+(routeInputId&&settings.deviceId&&settings.deviceId!==routeInputId?' ／ 指定と異なる入力IDです':''):'マイク停止中。開始すると使用中の入力を表示します。';
+ $('audioInputStatus').textContent=track?'使用中（ブラウザ報告）：'+(label||'マイク名は取得できません')+(routeInputId&&settings.deviceId&&settings.deviceId!==routeInputId?' ／ 指定と異なる入力IDです':''):micPending?'マイクを準備中…':'マイク停止中。開始すると使用中の入力を表示します。';
  $('audioInput').disabled=!!stream||!!micPending||!routeInputs.some(d=>d.deviceId&&d.deviceId!=='default');
  $('audioRouteMic').disabled=!!micPending;$('audioRouteMic').textContent=micPending?'マイクを準備中…':track?'マイクを停止・入力を変更':'マイクを開始・機器を確認';
 }
@@ -179,7 +179,59 @@ function detectPitch(buffer,sr,shortOnly=false){const p=fundamentalPeriod(buffer
 function detectPitchLong(buffer,sr){return fundamentalPeriod(buffer,sr,.14)}
 function syncEcho(){const track=stream?.getAudioTracks()[0];if(metroRunning||droneOn)return;if(!track||!track.applyConstraints)return;const enabled=metroRunning&&!$('follow').checked;echoQueue=echoQueue.catch(()=>{}).then(async()=>{if(track!==stream?.getAudioTracks()[0]||track.readyState==='ended')return;if(enabled!==(metroRunning&&!$('follow').checked))return;if(track.getSettings?.().echoCancellation===enabled)return;try{await track.applyConstraints({echoCancellation:enabled,noiseSuppression:false,autoGainControl:false,channelCount:1});}catch{}})}
 function micButtons(pending){$('audioInput').disabled=pending||!!stream||!routeInputs.some(d=>d.deviceId&&d.deviceId!=='default');$('audioRouteMic').disabled=pending;$('audioRouteMic').textContent=pending?'マイクを準備中…':stream?'マイクを停止・入力を変更':'マイクを開始・機器を確認';for(const id of ['micStart','toneMic']){$(id).disabled=pending;$(id).textContent=pending?'マイクを準備中…':stream?'マイクを停止':'マイクを開始'}}
-async function startMic(){if(micPending)return micPending;if(stream){try{await audio(true);return true}catch(e){$('micError').textContent=e.message;return false}}const gen=++micGeneration;micButtons(true);$('micError').textContent='';const job=(async()=>{try{await audio(true);if(!navigator.mediaDevices?.getUserMedia)throw Error('マイクはHTTPSまたはlocalhostで開いてください。');const candidate=await navigator.mediaDevices.getUserMedia({audio:routeInputConstraints(),video:false});if(gen!==micGeneration){candidate.getTracks().forEach(t=>t.stop());return false}stream=candidate;setAudioSession(true);try{await resumeAudio(ac);await applyContextOutput(ac)}catch(e){if(metroRunning||gen!==micGeneration)throw e;resetAudioContext();const ctx=ensureAudioContext();await resumeAudio(ctx,true);await applyContextOutput(ctx)}if(gen!==micGeneration||stream!==candidate){candidate.getTracks().forEach(t=>t.stop());return false}for(const track of stream.getTracks())track.addEventListener('ended',()=>{if(stream===candidate){stopMic();$('micError').textContent=$('analysisStatus').textContent='マイク接続が終了しました。再度開始してください。'}});attachInputGraph();await startEnvelope();if(gen!==micGeneration)return false;$('micState').textContent='マイク ON';refreshAudioRoutes();$('analysisStatus').textContent='音を出してください';listenAfter=performance.now()+250;lastFrame=0;raf=requestAnimationFrame(frame);return true}catch(e){if(gen===micGeneration){stopMic();$('micError').textContent=$('analysisStatus').textContent=e.name==='NotAllowedError'?'マイクの使用が許可されていません。ブラウザの設定を確認してください。':routeInputId&&['NotFoundError','OverconstrainedError'].includes(e.name)?'指定したマイクを使用できません。音声設定で選び直してください。':e.message}return false}})();micPending=job;try{return await job}finally{if(micPending===job){micPending=null;micButtons(false);routeTrackStatus()}}}
+// Ask for capture and unlock Web Audio in the same user gesture. Do not wait
+// for playback-only resume (or the optional attack worklet) before opening the mic.
+function micStartStatus(message){$('micState').textContent=message;$('analysisStatus').textContent=message;$('audioInputStatus').textContent=message}
+function micStartError(e,stage){
+ if(e.name==='NotAllowedError')return 'マイクの使用が許可されていません。Safariのマイク設定を確認してください。';
+ if(routeInputId&&['NotFoundError','OverconstrainedError'].includes(e.name))return '指定したマイクを使用できません。音声設定で入力を選び直してください。';
+ if(e.name==='NotReadableError')return 'マイクを使用できません。他のアプリの録音や通話を終了して再試行してください。';
+ return stage+'：'+(e.message||e.name||String(e));
+}
+async function startMic(){
+ if(micPending)return micPending;
+ if(stream){try{await audio(true);return true}catch(e){$('micError').textContent=micStartError(e,'音声の復帰');return false}}
+ const gen=++micGeneration;micButtons(true);$('micError').textContent='';micStartStatus('マイクの使用許可を確認中…');
+ const job=(async()=>{
+  let candidate=null,stage='マイクの使用許可';
+  try{
+   if(!navigator.mediaDevices?.getUserMedia)throw Error('マイクはHTTPSまたはlocalhostで開いてください。');
+   setAudioSession(true);
+   // Both calls are initiated synchronously from the original click.
+   const capture=navigator.mediaDevices.getUserMedia({audio:routeInputConstraints(),video:false});
+   let ctx,unlock=null;
+   try{if(ac&&ac.state==='closed'&&!metroRunning)resetAudioContext();ctx=ensureAudioContext();unlock=resumeAudio(ctx,true).catch(()=>null)}catch{}
+   candidate=await capture;
+   if(gen!==micGeneration||document.hidden){candidate.getTracks().forEach(t=>t.stop());if(gen===micGeneration)stopMic();return false}
+   stream=candidate;stage='マイクの音声処理';micStartStatus('マイクの音声処理を準備中…');
+   setAudioSession(true);
+   try{
+    ctx=ensureAudioContext();
+    if(unlock)await unlock;
+    if(gen!==micGeneration||stream!==candidate)return false;
+    await resumeAudio(ctx,true);await applyContextOutput(ctx);
+   }catch(e){
+    if(metroRunning||gen!==micGeneration)throw e;
+    resetAudioContext();ctx=ensureAudioContext();await resumeAudio(ctx,true);await applyContextOutput(ctx);
+   }
+   if(gen!==micGeneration||stream!==candidate||document.hidden){candidate.getTracks().forEach(t=>t.stop());if(gen===micGeneration)stopMic();return false}
+   for(const track of candidate.getTracks())track.addEventListener('ended',()=>{if(stream===candidate){stopMic();$('micError').textContent=$('analysisStatus').textContent='マイク接続が終了しました。再度開始してください。'}});
+   attachInputGraph();audioNeedsReset=false;routeChanged=false;
+   $('micState').textContent='マイク ON';$('analysisStatus').textContent='音を出してください';
+   listenAfter=performance.now()+250;lastFrame=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(frame);
+   void refreshAudioRoutes();
+   // Attack measurement is optional and must never block the tuner.
+   void startEnvelope().catch(e=>{$('attackStatus').textContent='発音測定を開始できません：'+e.message});
+   return true;
+  }catch(e){
+   if(candidate&&stream!==candidate)candidate.getTracks().forEach(t=>t.stop());
+   if(gen===micGeneration){stopMic();const message=micStartError(e,stage);$('micError').textContent=$('analysisStatus').textContent=$('audioRouteNotice').textContent=message;}
+   return false;
+  }
+ })();
+ micPending=job;
+ try{return await job}finally{if(micPending===job){micPending=null;micButtons(false);routeTrackStatus()}}
+}
 function stopMic(){analysisLive=null;micGeneration++;stopEnvelope();if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;setAudioSession(false);if(!metroRunning)audioNeedsReset=true;routeTrackStatus();source?.disconnect();source=null;analyser=null;cancelAnimationFrame(raf);stopDrone();lastMidi=stableMidi=lastPitch=null;stableCount=0;history=[];spectralHistory=[];latestSpectrum=null;$('micState').textContent='マイク停止';micButtons(!!micPending);$('analysisStatus').textContent='マイク停止中';clearDisplay();drawAnalysis(null,null,null);refreshReference()}
 $('micStart').onclick=$('toneMic').onclick=()=>stream?stopMic():startMic();
 let dronePhase='listen',phaseAt=0,quietReady=0,quietEnd=0;
@@ -334,7 +386,7 @@ function drawSpectrum(hz,db,anchor=null,now=performance.now()){const [c,w,h]=can
 function syncDroneUI(){const button=$('metroDrone');button.textContent=$('drone').disabled?'追従音を準備中…':droneOn?'追従音 ON':'追従音 OFF';button.disabled=$('drone').disabled;button.classList.toggle('active',droneOn);$('metroDroneStatus').textContent=droneOn||$('drone').disabled?$('droneStatus').textContent:'メトロノームを止めずに、吹いた音の基準音を鳴らせます。';}
 $('metroDrone').onclick=()=>$('drone').click();$('metroTuner').onclick=()=>document.querySelector('[data-tab=tuner]').click();$('metroHeadphones').onchange=()=>{$('follow').checked=$('metroHeadphones').checked;$('follow').onchange()};$('metroDroneVol').oninput=()=>{$('droneVol').value=$('metroDroneVol').value;volumes()};new MutationObserver(syncDroneUI).observe($('drone'),{attributes:true,childList:true,subtree:true});new MutationObserver(syncDroneUI).observe($('droneStatus'),{childList:true,subtree:true});syncDroneUI();volumes();
 function stopForBackground(){previewGeneration++;stopMetro();stopMic();audioNeedsReset=true;releaseAudioSession()}
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stopForBackground()});window.addEventListener('pagehide',stopForBackground);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(micPending&&!stream)return;stopForBackground()}});window.addEventListener('pagehide',stopForBackground);
 
 
 function modelFFT(samples){const n=samples.length,re=new Float64Array(n),im=new Float64Array(n);for(let i=0;i<n;i++)re[i]=samples[i]*(.42-.5*Math.cos(2*Math.PI*i/n)+.08*Math.cos(4*Math.PI*i/n));for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){const tmp=re[i];re[i]=re[j];re[j]=tmp}}for(let len=2;len<=n;len*=2){for(let j=0;j<len/2;j++){const cs=Math.cos(-2*Math.PI*j/len),sn=Math.sin(-2*Math.PI*j/len);for(let i=j;i<n;i+=len){const k=i+len/2,r=re[k]*cs-im[k]*sn,v=re[k]*sn+im[k]*cs;re[k]=re[i]-r;im[k]=im[i]-v;re[i]+=r;im[i]+=v}}}return Float32Array.from(re.subarray(0,n/2),(v,i)=>20*Math.log10(Math.max(1e-12,Math.hypot(v,im[i])/n)))}
