@@ -12,8 +12,10 @@ const SCALES={
  melodicMinor:['旋律的短音階',[0,2,3,5,7,9,11],[0,1,2,3,4,5,6],[0,1,2,3,4,5,6],[0,2,3,5,7,8,10]],
  majorPent:['メジャー・ペンタトニック（ヨナ抜き長音階）',[0,2,4,7,9],[0,1,2,4,5]],
  minorPent:['マイナー・ペンタトニック',[0,3,5,7,10],[0,2,3,4,6]],
- blues:['ブルース（マイナー・ブルーノート）',[0,3,5,6,7,10],[0,2,3,4,4,6]],
- majorBlues:['メジャー・ブルース',[0,2,3,4,7,9],[0,1,2,2,4,5]],
+ blues:['マイナー・ブルース（6音）',[0,3,5,6,7,10],[0,2,3,4,4,6]],
+ majorBlues:['メジャー・ブルース（6音）',[0,2,3,4,7,9],[0,1,2,2,4,5]],
+ blueAltered:['ブルーノート：長音階の♭3・♭5・♭7（7音）',[0,2,3,5,6,9,10],[0,1,2,3,4,5,6]],
+ blueAdded:['ブルーノート：長音階＋♭3・♭5・♭7（10音）',[0,2,3,4,5,6,7,9,10,11],[0,1,2,2,3,4,4,5,6,6]],
  miyako:['都節音階',[0,1,5,7,8],[0,1,3,4,5]],
  ritsu:['律音階',[0,2,5,7,9],[0,1,3,4,5]],
  minyo:['民謡音階',[0,3,5,7,10],[0,2,3,4,6]],
@@ -27,7 +29,7 @@ const SCALES={
  mixolydian:['ミクソリディアン',[0,2,4,5,7,9,10],[0,1,2,3,4,5,6]],
  locrian:['ロクリアン',[0,1,3,5,6,8,10],[0,1,2,3,4,5,6]]
 };
-const MINORS=new Set(['naturalMinor','harmonicMinor','melodicMinor']);
+const MINORS=new Set(['naturalMinor','harmonicMinor','melodicMinor','blues','minorPent']);
 const OFFSETS={C:0,Bb:2,Eb:9,F:7};
 const accText=a=>a===-2?'𝄫':a===-1?'♭':a===0?'♮':a===1?'♯':'𝄪';
 const label=n=>n.replace('#','♯').replace('b','♭');
@@ -35,7 +37,7 @@ function parseKey(s){const l=LETTERS.indexOf(s[0]);return {letter:l,pc:mod(NAT[l
 function spelled(midi,diatonic){const l=mod(diatonic,7),oct=Math.floor(diatonic/7),acc=midi-(12*(oct+1)+NAT[l]);if(Math.abs(acc)>2)throw Error('Unsupported accidental '+midi+'/'+diatonic);return {midi,d:diatonic,acc,letter:l,oct,name:LETTERS[l]+(acc?accText(acc):'')+oct}}
 function rootFor(concert,trans,oct,kind){const pc=mod(concert+OFFSETS[trans],12),key=(MINORS.has(kind)?MINOR_KEYS:KEYS)[pc],p=parseKey(key);return {midi:12*(oct+1)+pc,d:oct*7+p.letter,key}}
 function pitchName(midi,flat){const names=flat?['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B']:['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];const n=names[mod(midi,12)];return spelled(midi,(Math.floor(midi/12)-1)*7+LETTERS.indexOf(n[0]))}
-function signature(root,kind){const out=Array(7).fill(0);if(!['major','melodicChromatic',...MINORS].includes(kind))return out;const intervals=MINORS.has(kind)?SCALES.naturalMinor[1]:SCALES.major[1];for(let j=0;j<7;j++){const n=spelled(root.midi+intervals[j],root.d+j);out[n.letter]=n.acc}return out}
+function signature(root,kind){const out=Array(7).fill(0);if(!['major','melodicChromatic','majorBlues','majorPent','blueAltered','blueAdded',...MINORS].includes(kind))return out;const intervals=MINORS.has(kind)?SCALES.naturalMinor[1]:SCALES.major[1];for(let j=0;j<7;j++){const n=spelled(root.midi+intervals[j],root.d+j);out[n.letter]=n.acc}return out}
 function makeScale(concert,trans,oct,kind,direction='both'){
  const root=rootFor(concert,trans,oct,kind),s=SCALES[kind];
  function ascending(down){const intervals=down&&s[4]?s[4]:s[1],degrees=down&&s[3]?s[3]:s[2],notes=[];
@@ -64,10 +66,10 @@ function rebuild(){
  stopScore();const v=settings(),practice=$s('scoreMode').value==='exercise';$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
  const result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
  current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(practice?'生成練習譜':'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
- $s('scoreNotes').textContent=practice?'指定音階内の練習譜。音域や難しさに合わせて開始オクターブを選んでください。':result.notes.map(n=>n.name).join(' – ');$s('scoreStatus').textContent='';renderScore();
+ const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];$s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';$s('scoreNotes').textContent=practice?'指定音階内の練習譜。音域や難しさに合わせて開始オクターブを選んでください。':result.notes.map(n=>n.name).join(' – ');$s('scoreStatus').textContent='';renderScore();
 }
 function renderScore(){
- if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,per=host.clientWidth>=530?2:1,W=per===2?680:360,step=5.3;
+ if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,per=host.clientWidth>=530?2:1,W=per===2?760:400,step=5.3;
  let serial=0,markup='';
  const sharpOrder=[3,0,4,1,5,2,6],flatOrder=[6,2,5,1,4,0,3],sharpPositions=clef==='treble'?[8,5,9,6,3,7,4]:[6,3,7,4,1,5,2],flatPositions=clef==='treble'?[4,7,3,6,2,5,1]:[2,5,1,4,0,3,6];
  const signatureItems=(sig.some(x=>x>0)?sharpOrder:flatOrder).map((l,i)=>({a:sig[l],pos:(sig[l]>0?sharpPositions:flatPositions)[i]})).filter(x=>x.a);
@@ -83,7 +85,7 @@ function renderScore(){
  events.forEach((n,i)=>{const yy=y(n.p),x=n.x,beam=beamPairs.get(i);m+='<g data-score-event="'+n.index+'">';
  if(n.rest){m+=n.units===1?'<path d="M'+(x-3)+' '+(yy-5)+' q7 4 8 -3 l-5 15" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="'+(x-2)+'" cy="'+(yy-5)+'" r="2" fill="currentColor"/>':'<path d="M'+x+' '+(yy-13)+' l4 6 -7 7 5 5 q-8 -2 -2 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}
  else{for(let p=-2;p>=n.p;p-=2)m+=line(x-9,y(p),x+9,y(p),1);for(let p=10;p<=n.p;p+=2)m+=line(x-9,y(p),x+9,y(p),1);
- if(n.mark)m+=textAt(x-10,yy+5,n.mark,17,'text-anchor="end"');
+ if(n.mark)m+=textAt(x-8,yy+5,n.mark,16,'text-anchor="end"');
  m+=el('ellipse',{cx:x,cy:yy,rx:6.2,ry:4.1,transform:'rotate(-20 '+x+' '+yy+')',fill:'currentColor'});
  const up=beam?beam.up:n.p<4,stemX=x+(up?5.5:-5.5),end=beam?beam.by:yy+(up?-1:1)*step*6.4;m+=line(stemX,yy,stemX,end,1.4);
  if(beam?.other){const otherX=beam.other.x+(up?5.5:-5.5);m+=line(stemX,end,otherX,end,4)}
