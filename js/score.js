@@ -246,7 +246,7 @@ function renderScore(){
  for(let r=0;r<measures.length;r+=per){const bars=measures.slice(r,r+per).map(m=>planAccidentals(m,sig)),d=bars.flat().filter(n=>!n.rest).map(n=>n.d-bottom),hi=Math.max(8,...d),lo=Math.min(0,...d),Y=40+(hi+5)*step,H=Y-lo*step+42,y=p=>Y-p*step;
  let m='';for(let p=0;p<=8;p+=2)m+=line(8,y(p),W-8,y(p),.8);
  m+=clefMarkup(clef,12,y(clef==='treble'?2:6),step).replaceAll('#ecd79e','currentColor');
- let sx=42;for(const item of signatureItems){m+=textAt(sx,y(item.pos)+5,accText(item.a),18,'text-anchor="middle"');sx+=12}
+ let sx=53;for(const item of signatureItems){m+=textAt(sx,y(item.pos)+5,accText(item.a),18,'text-anchor="middle"');sx+=12}
  if(r===0){m+=textAt(sx+5,y(6)+5,String(meter[0]),15,'font-weight="bold" text-anchor="middle"');m+=textAt(sx+5,y(2)+5,String(meter[1]),15,'font-weight="bold" text-anchor="middle"');sx+=18}
  const barWidth=(W-sx-14)/bars.length,systemEvents=[];
  bars.forEach((bar,j)=>{let u=0;const left=sx+j*barWidth,slot=(barWidth-18)/barUnits;
