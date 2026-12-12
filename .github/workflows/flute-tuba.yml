@@ -1,0 +1,26 @@
+name: Flute and tuba focused benchmark
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/test_flute_tuba.cjs'
+      - '.github/workflows/flute-tuba.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install decoder
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - uses: actions/cache@v4
+        with:
+          path: _pitch_test/expanded
+          key: iowa-expanded-pitch-v1
+      - name: Collect real recordings
+        run: test -f _pitch_test/expanded/manifest.json || python3 scripts/prepare_expanded_pitch_test.py
+      - name: Compare attack and sustained frames
+        run: node scripts/test_flute_tuba.cjs
