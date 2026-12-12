@@ -51,20 +51,73 @@ function scaleMeasures(notes){const events=notes.map((n,i)=>({...n,units:i===not
 // and a cadence. All pitches come from the selected scale; randomness varies the motif,
 // not the basic phrase structure.
 function isTonic(n,root){return !n.rest&&mod(n.midi-root.midi,12)===0}
-function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random,octaves=1){
+
+// Original style sketches and public-domain thematic arrangements.
+// Pitch offsets are semitones from the selected tonic, not fixed MIDI notes.
+const STYLES={
+ free:{name:'自由な旋律',rhythm:'mix'},
+ swing:{name:'ジャズ・スウィング',rhythm:'swing',scale:'blues',shapes:[[0,3,5,7,6,5,3,0],[7,10,7,6,5,3],[3,5,6,7,10,7,5],[7,5,3,0]]},
+ bebop:{name:'ビバップ風',rhythm:'sixteenth',scale:'mixolydian',shapes:[[0,2,4,7,10,9,7,5,4,2,4,5,7,9,10,7],[7,9,10,7,5,4,2,4],[4,5,7,9,10,9,7,5,4,2,0],[7,5,4,2,0]]},
+ blues:{name:'ブルース・リフ',rhythm:'sync',scale:'blues',shapes:[[0,3,5,6,7,5],[7,6,5,3,0],[0,3,5,7,6,5],[7,5,3,0]]},
+ rag:{name:'ラグタイム風',rhythm:'sync',scale:'major',shapes:[[0,4,7,4,5,7],[9,7,5,4,2],[0,4,7,9,7,4],[5,4,2,0]]},
+ latin:{name:'ラテン風',rhythm:'sync',scale:'major',shapes:[[0,4,5,7,4,2],[7,9,7,5,4],[4,5,7,9,7,5],[4,2,0]]},
+ march:{name:'行進曲風',rhythm:'dotted',scale:'major',shapes:[[0,7,4,7,4],[5,7,9,7],[4,7,9,7,5],[4,2,0]]},
+ baroque:{name:'バロック風',rhythm:'sixteenth',scale:'major',shapes:[[0,2,4,5,7,5,4,2,4,5,7,9,7,5,4,2],[7,5,4,2,4,5,7,9],[4,5,7,9,11,9,7,5,4,5,7,5],[4,2,0]]},
+ lyrical:{name:'歌うような旋律',rhythm:'dotted',scale:'major',shapes:[[0,2,4,7,5,4],[5,7,9,7],[4,5,7,9,7],[5,4,2,0]]},
+ folk:{name:'和風・五音音階',rhythm:'mix',scale:'miyako',shapes:[[0,1,5,7,8,7],[5,1,0,1],[5,7,8,7,5],[7,5,1,0]]},
+ joy:{name:'歓喜の歌（ベートーヴェン）',scale:'major',theme:[[[4,2],[4,2],[5,2],[7,2]],[[7,2],[5,2],[4,2],[2,2]],[[0,2],[0,2],[2,2],[4,2]],[[4,3],[2,1],[0,4]]],credit:'ベートーヴェン：交響曲第9番 第4楽章（1824）／冒頭モチーフと終止の練習用変奏'},
+ twinkle:{name:'きらきら星（フランス民謡）',scale:'major',theme:[[[0,2],[0,2],[7,2],[7,2]],[[9,2],[9,2],[7,4]],[[5,2],[5,2],[4,2],[4,2]],[[2,2],[2,2],[0,4]]],credit:'フランス伝承曲 Ah ! vous dirai-je, maman（18世紀）／モーツァルト K.265 の主題にも使用'},
+ largo:{name:'新世界より・第2楽章（ドヴォルザーク）',scale:'majorPent',theme:[[[4,3],[7,1],[7,4]],[[4,2],[2,2],[0,4]],[[2,2],[4,2],[7,2],[4,2]],[[2,2],[0,2],[0,4]]],credit:'ドヴォルザーク：交響曲第9番 第2楽章（1893）／冒頭モチーフと練習用変奏'},
+ fate:{name:'運命（ベートーヴェン）',scale:'naturalMinor',theme:[[[null,1],[7,1],[7,1],[7,1],[3,4]],[[null,1],[5,1],[5,1],[5,1],[2,4]],[[7,1],[7,1],[7,1],[3,1],[5,1],[5,1],[5,1],[2,1]],[[3,2],[2,2],[0,4]]],credit:'ベートーヴェン：交響曲第5番 第1楽章（1808）／冒頭モチーフを4/4に編曲、フェルマータ省略'}
+};
+const RHYTHMS={
+ quarter:{name:'4分音符',motif:[[2,2,2,2]],answer:[[2,2,2,2]],cadence:[[2,2,2,2]]},
+ eighth:{name:'8分音符',motif:[[1,1,1,1,1,1,1,1]],answer:[[1,1,1,1,1,1,1,1]],cadence:[[1,1,1,1,1,1,1,1]]},
+ mix:{name:'混合（2分・4分・8分）',motif:[[2,1,1,2,2],[1,1,2,1,1,2],[2,2,1,1,2]],answer:[[2,2,2,2],[1,1,2,2,2]],cadence:[[2,2,4],[1,1,2,4]]},
+ dotted:{name:'付点（付点4分・付点8分）',motif:[[3,1,2,2],[1.5,.5,2,3,1],[2,3,1,1.5,.5]],answer:[[3,1,2,2],[1.5,.5,2,2,2]],cadence:[[3,1,4],[1.5,.5,2,4]]},
+ sync:{name:'シンコペーション',motif:[[1,2,1,1,2,1],[1,2,1,2,2],[2,1,2,1,2]],answer:[[1,2,1,2,2],[2,1,2,1,2]],cadence:[[1,2,1,4],[2,1,1,4]]},
+ sixteenth:{name:'16分音符・細かいリズム',motif:[[.5,.5,.5,.5,1,1,.5,.5,.5,.5,2],[1,.5,.5,.5,.5,.5,.5,1,1,2],[.5,.5,.5,.5,.5,.5,.5,.5,.5,.5,.5,.5,.5,.5,.5,.5]],answer:[[.5,.5,.5,.5,2,1,1,2],[1,.5,.5,2,.5,.5,1,2]],cadence:[[.5,.5,.5,.5,1,1,4],[1,.5,.5,2,4]]},
+ triplet:{name:'8分3連符',motif:[[2/3,2/3,2/3,2,2/3,2/3,2/3,2],[2/3,2/3,2/3,2/3,2/3,2/3,2/3,2/3,2/3,2]],answer:[[2,2/3,2/3,2/3,2,2]],cadence:[[2/3,2/3,2/3,2/3,2/3,2/3,4],[2,2/3,2/3,2/3,4]]},
+ swing:{name:'スウィング8分（長短比2:1）',motif:[[1,1,2,1,1,1,1],[1,1,1,1,2,1,1]],answer:[[2,1,1,2,2],[1,1,2,1,1,2]],cadence:[[1,1,1,1,4],[2,1,1,4]]},
+ advanced:{name:'総合（付点・16分・3連符・裏拍）',motif:[[1,2,1,.5,.5,.5,.5,2],[1.5,.5,2,2/3,2/3,2/3,1,1],[2/3,2/3,2/3,1,1,1.5,.5,2]],answer:[[1,2,1,2,2],[.5,.5,1,2,2/3,2/3,2/3,2]],cadence:[[1.5,.5,1,1,4],[2/3,2/3,2/3,1,1,4]]}
+};
+function resolvedRhythm(style,rhythm){return rhythm==='auto'?(STYLES[style]?.theme?'theme':STYLES[style]?.rhythm||'mix'):rhythm}
+function scoreTicks(units){return Math.round(units*6)}
+function swingTime(units){const beat=Math.floor((units+1e-8)/2)*2,part=units-beat;return beat+(part<=1?part*4/3:4/3+(part-1)*2/3)}
+function makeTheme(concert,trans,oct,kind,bars,rhythm,rng,octaves,style){
+ const def=STYLES[style],{root,notes,sig}=makeScale(concert,trans,oct,kind,'up'),measures=[];
+ const candidates=notes.filter(n=>n.midi<=root.midi+12*octaves);
+ const closest=(offset)=>candidates.reduce((best,n)=>Math.abs(n.midi-root.midi-offset)<Math.abs(best.midi-root.midi-offset)?n:best,candidates[0]);
+ const pick=a=>a[Math.floor(rng()*a.length)];
+ const mode=resolvedRhythm(style,rhythm);
+ for(let b=0;b<bars;b++){const pos=b%4,phrase=Math.floor(b/4),source=def.theme[pos];
+  // First statement quotes the recognizable motif; later statements vary rhythm and contour.
+  const offsets=source.filter(x=>x[0]!==null).map(x=>x[0]);
+  let bar=[];
+  if(mode==='theme'&&phrase===0){bar=source.map(([p,units])=>p===null?{rest:true,units}:{...closest(p),units})}
+  else{
+   const r=RHYTHMS[mode==='theme'?'mix':mode]||RHYTHMS.mix;
+   const lengths=pick(pos===3?r.cadence:pos===1?r.answer:r.motif);
+   const shift=phrase>0&&pos!==3?(phrase%2===1?2:0):0;
+   bar=lengths.map((units,j)=>{const at=Math.round(j*(offsets.length-1)/Math.max(1,lengths.length-1));const offset=pos===3&&j===lengths.length-1?0:offsets[at]+shift;return {...closest(offset),units}});
+   if(pos===1&&bar.length>=4)bar[bar.length-1]={rest:true,units:bar.at(-1).units};
+  }
+  measures.push(bar);
+ }
+ return {root,sig,measures,style,feel:mode,credit:def.credit};
+}
+
+function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random,octaves=1,style='free'){
+ const def=STYLES[style]||STYLES.free; if(def.theme)return makeTheme(concert,trans,oct,kind,bars,rhythm,rng,octaves,style);
+ const feel=resolvedRhythm(style,rhythm);
  const {root,notes:full,sig}=makeScale(concert,trans,oct,kind,'up');
  const notes=full.filter(n=>n.midi<=root.midi+12*octaves),last=notes.length-1;
  const pick=a=>a[Math.min(a.length-1,Math.floor(rng()*a.length))];
  const near=(semitones,lo=0,hi=last)=>{let best=lo;for(let i=lo;i<=hi;i++)if(Math.abs(notes[i].midi-root.midi-semitones)<Math.abs(notes[best].midi-root.midi-semitones))best=i;return best};
  const center=near(octaves===2?12:7),dominant=near(7),mid=near(4),upper=near(octaves===2?19:12);
  const strong=new Set([0,mid,dominant,center,upper,last]);
- const mixedMotifs=[[2,1,1,2,2],[1,1,2,1,1,2],[2,2,1,1,2],[1,1,1,1,2,2]];
- const mixedAnswers=[[2,2,2,2],[1,1,2,2,2],[2,1,1,1,1,2]];
- const mixedCadences=[[2,2,4],[1,1,2,4],[2,1,1,4]];
- const pulse=rhythm==='quarter'?[2,2,2,2]:[1,1,1,1,1,1,1,1];
- const motifRhythm=rhythm==='mix'?pick(mixedMotifs):pulse;
- const answerRhythm=rhythm==='mix'?pick(mixedAnswers):pulse;
- const cadenceRhythm=rhythm==='mix'?pick(mixedCadences):pulse;
+ const bank=RHYTHMS[feel]||RHYTHMS.mix;
+ const motifRhythm=pick(bank.motif),answerRhythm=pick(bank.answer),cadenceRhythm=pick(bank.cadence);
  const measures=[],phraseMotif=[];let previous=0, previousDelta=0;
  // Beam-search a whole bar. Hard bounds on jumps; soft preferences for contour,
  // strong beats, motif reuse and small-step recovery after a leap.
@@ -90,7 +143,7 @@ function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random
       if(j>=2&&i===st.path[j-2]&&dist!==0)cost+=.55;
      }
      if(Number.isFinite(desired))cost+=.8*Math.abs(i-desired);
-     if(beat%4===0&&!strong.has(i)&&!end)cost+=.45;
+     if(scoreTicks(beat)%24===0&&!strong.has(i)&&!end)cost+=.45;
      if(!end&&i===last)cost+=.5;
      if(j>0&&i===st.p&&st.path[j-2]===i)cost+=3;
      cost+=rng()*.30;
@@ -135,6 +188,10 @@ function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random
   }else{
    shape=Array.from({length:count},(_,j)=>Math.round(previous+(goal-previous)*(j+1)/count));
   }
+  if(def.shapes){const model=def.shapes[pos],shift=pos===2&&phrase%2&&octaves===2?5:0;
+   shape=Array.from({length:count},(_,j)=>near(model[Math.round(j*(model.length-1)/Math.max(1,count-1))]+shift));
+   if(pos===3)shape[count-1]=0;
+  }
   let path=planBar(lengths,goal,shape,pos,breath);
   if(!path){const alternatives=Array.from({length:last+1},(_,i)=>i).sort((i,j)=>Math.abs(i-goal)-Math.abs(j-goal));
    for(const target of alternatives){if(isCadence&&target!==0)continue;path=planBar(lengths,target,shape,pos,breath);if(path)break}
@@ -146,7 +203,7 @@ function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random
   const p=path.at(-1),before=path.length>1?path.at(-2):previous;previousDelta=p-before;previous=p;
   measures.push(bar);
  }
- return {root,sig,measures};
+ return {root,sig,measures,style,feel,credit:''};
 }
 function planAccidentals(measure,sig){const state=new Map();return measure.map(n=>{if(n.rest)return n;const before=state.has(n.d)?state.get(n.d):sig[n.letter];state.set(n.d,n.acc);return {...n,mark:before===n.acc?'':accText(n.acc)}})}
 
@@ -159,33 +216,53 @@ const line=(x1,y1,x2,y2,width=1)=>el('line',{x1,y1,x2,y2,stroke:'currentColor','
 function textAt(x,y,value,size=18,extra=''){return '<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="currentColor" '+extra+'>'+esc(value)+'</text>'}
 function settings(){return {concert:+$s('scoreKey').value,trans:$s('scoreTrans').value,oct:+$s('scoreOct').value,kind:$s('scoreScale').value,clef:$s('scoreClef').value}}
 function rebuild(){
- stopScore();const v=settings(),practice=$s('scoreMode').value==='exercise';$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
- const result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
- current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(practice?'生成練習譜':'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
- const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];$s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';$s('scoreNotes').textContent=practice?'4小節ごとのフレーズ：モチーフ → 応答（息継ぎ） → 変奏 → 主音への終止。':result.notes.map(n=>n.name).join(' – ');$s('scoreStatus').textContent='';renderScore();
+ stopScore();const practice=$s('scoreMode').value==='exercise',style=$s('scoreStyle').value||'free',theme=practice&&STYLES[style]?.theme;$s('scoreScale').disabled=!!theme;$s('scorePattern').disabled=!!theme;if(theme)$s('scoreScale').value=STYLES[style].scale;const v=settings();$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
+ const result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
+ current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
+ const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];$s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';$s('scoreNotes').textContent=practice?(result.credit||'4小節ごとのフレーズ：モチーフ → 応答（息継ぎ） → 変奏 → 主音への終止。')+(result.feel==='swing'?' ／ 8分音符はスウィングで再生。':''):result.notes.map(n=>n.name).join(' – ');$s('scoreStatus').textContent='';renderScore();
 }
 function renderScore(){
- if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,per=host.clientWidth>=530?2:1,W=per===2?760:400,step=5.3;
+ if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,dense=measures.some(b=>b.length>10),per=host.clientWidth>=530&&!dense?2:1,W=per===2?760:dense?600:400,step=5.3;host.classList.toggle('score-dense',dense);
  let serial=0,markup='';
  const sharpOrder=[3,0,4,1,5,2,6],flatOrder=[6,2,5,1,4,0,3],sharpPositions=clef==='treble'?[8,5,9,6,3,7,4]:[6,3,7,4,1,5,2],flatPositions=clef==='treble'?[4,7,3,6,2,5,1]:[2,5,1,4,0,3,6];
  const signatureItems=(sig.some(x=>x>0)?sharpOrder:flatOrder).map((l,i)=>({a:sig[l],pos:(sig[l]>0?sharpPositions:flatPositions)[i]})).filter(x=>x.a);
- for(let r=0;r<measures.length;r+=per){const bars=measures.slice(r,r+per).map(m=>planAccidentals(m,sig)),d=bars.flat().filter(n=>!n.rest).map(n=>n.d-bottom),hi=Math.max(8,...d),lo=Math.min(0,...d),Y=22+(hi+4)*step,H=Y-lo*step+34,y=p=>Y-p*step;
+ for(let r=0;r<measures.length;r+=per){const bars=measures.slice(r,r+per).map(m=>planAccidentals(m,sig)),d=bars.flat().filter(n=>!n.rest).map(n=>n.d-bottom),hi=Math.max(8,...d),lo=Math.min(0,...d),Y=40+(hi+5)*step,H=Y-lo*step+42,y=p=>Y-p*step;
  let m='';for(let p=0;p<=8;p+=2)m+=line(8,y(p),W-8,y(p),.8);
  m+=clefMarkup(clef,12,y(clef==='treble'?2:6),step).replaceAll('#ecd79e','currentColor');
  let sx=42;for(const item of signatureItems){m+=textAt(sx,y(item.pos)+5,accText(item.a),18,'text-anchor="middle"');sx+=12}
  if(r===0){m+=textAt(sx+5,y(6)+5,'4',15,'font-weight="bold" text-anchor="middle"');m+=textAt(sx+5,y(2)+5,'4',15,'font-weight="bold" text-anchor="middle"');sx+=18}
  const barWidth=(W-sx-14)/bars.length;
  bars.forEach((bar,j)=>{let u=0;const left=sx+j*barWidth,slot=(barWidth-18)/8;
- const events=bar.map(n=>{const x=left+15+(u+n.units/2)*slot,o={...n,x,p:n.rest?4:n.d-bottom,start:u,index:serial++};u+=n.units;return o});
- const beamPairs=new Map();for(let i=0;i<events.length-1;i++){const n=events[i],q=events[i+1];if(!n.rest&&!q.rest&&n.units===1&&q.units===1&&n.start%2===0&&q.start===n.start+1){const up=(n.p+q.p)/2<4,by=up?Math.min(y(n.p),y(q.p))-step*6.2:Math.max(y(n.p),y(q.p))+step*6.2;beamPairs.set(i,{up,by,other:q});beamPairs.set(i+1,{up,by});i++}}
+ const events=bar.map(n=>{const x=left+12+(u+n.units/2)*slot,o={...n,x,p:n.rest?4:n.d-bottom,start:u,index:serial++};u+=n.units;return o});
+ const beamPairs=new Map(),isShort=n=>n.units<2-1e-6,levels=n=>n.units<=.5+1e-6?2:1;
+ const tick=n=>scoreTicks(n.start),duration=n=>scoreTicks(n.units),beat=n=>Math.floor(tick(n)/12);
+ for(let i=0;i<events.length;){
+  const n=events[i];if(n.rest||!isShort(n)||tick(n)+duration(n)>(beat(n)+1)*12){i++;continue}
+  let j=i+1;while(j<events.length&&!events[j].rest&&isShort(events[j])&&beat(events[j])===beat(n)&&tick(events[j])+duration(events[j])<=(beat(n)+1)*12)j++;
+  if(j-i>=2){const group=events.slice(i,j),up=group.reduce((sum,q)=>sum+q.p,0)/group.length<4,by=up?Math.min(...group.map(q=>y(q.p)))-step*6.2:Math.max(...group.map(q=>y(q.p)))+step*6.2;
+   for(let k=i;k<j;k++)beamPairs.set(k,{up,by,other:k===i?events[j-1]:null,second:levels(events[k])===2?(k+1<j&&levels(events[k+1])===2?events[k+1]:k>i&&levels(events[k-1])===2?null:'hook'):null,hookLeft:k===j-1});
+  }i=j;
+ }
+ // Mark each complete beat of three eighth-note triplets, even when a rest occurs.
+ for(let i=0;i+2<events.length;i++){const group=events.slice(i,i+3);if(tick(group[0])%12===0&&group.every(n=>duration(n)===4)&&tick(group[2])===tick(group[0])+8){
+  const yy=Math.min(y(8),...group.map(n=>y(n.p)-step*6.5))-10;
+  const x1=group[0].x-5,x2=group[2].x+5,mid=(x1+x2)/2;m+=line(x1,yy,x1,yy+4,.9)+line(x1,yy,mid-6,yy,.9)+line(mid+6,yy,x2,yy,.9)+line(x2,yy,x2,yy+4,.9)+textAt(mid,yy+3,'3',11,'text-anchor="middle"');i+=2;
+ }}
  events.forEach((n,i)=>{const yy=y(n.p),x=n.x,beam=beamPairs.get(i);m+='<g data-score-event="'+n.index+'"'+(isTonic(n,current.root)?' class="score-tonic" aria-label="主音"':'')+'>';
- if(n.rest){m+=n.units===1?'<path d="M'+(x-3)+' '+(yy-5)+' q7 4 8 -3 l-5 15" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="'+(x-2)+'" cy="'+(yy-5)+'" r="2" fill="currentColor"/>':'<path d="M'+x+' '+(yy-13)+' l4 6 -7 7 5 5 q-8 -2 -2 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}
+ if(n.rest){
+  if(n.units>=4){m+=el('rect',{x:x-6,y:y(4)-4,width:12,height:4,fill:'currentColor'})}
+  else if(n.units>=2){m+='<path d="M'+x+' '+(yy-13)+' l4 6 -7 7 5 5 q-8 -2 -2 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}
+  else{m+='<path d="M'+(x-3)+' '+(yy-5)+' q7 4 8 -3 l-5 15" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="'+(x-2)+'" cy="'+(yy-5)+'" r="2" fill="currentColor"/>';if(n.units<=.5+1e-6)m+=el('circle',{cx:x-1,cy:yy+1,r:2,fill:'currentColor'})}
+  if(n.units===3||n.units===1.5)m+=el('circle',{cx:x+10,cy:yy-2,r:1.5,fill:'currentColor'});
+ }
  else{for(let p=-2;p>=n.p;p-=2)m+=line(x-9,y(p),x+9,y(p),1);for(let p=10;p<=n.p;p+=2)m+=line(x-9,y(p),x+9,y(p),1);
  if(n.mark)m+=textAt(x-8,yy+5,n.mark,16,'text-anchor="end"');
  m+=el('ellipse',{cx:x,cy:yy,rx:6.2,ry:4.1,transform:'rotate(-20 '+x+' '+yy+')',fill:n.units===4?'none':'currentColor',stroke:'currentColor','stroke-width':n.units===4?1.5:.4,class:'score-notehead'});
  const up=beam?beam.up:n.p<4,stemX=x+(up?5.5:-5.5),end=beam?beam.by:yy+(up?-1:1)*step*6.4;m+=line(stemX,yy,stemX,end,1.4);
  if(beam?.other){const otherX=beam.other.x+(up?5.5:-5.5);m+=line(stemX,end,otherX,end,4)}
- if(n.units===1&&!beam){const sign=up?1:-1;m+='<path d="M'+stemX+' '+end+' q10 '+(sign*5)+' 8 '+(sign*15)+' q-1 '+(sign*3)+' -3 '+(sign*5)+'" stroke="currentColor" stroke-width="2.2" fill="none"/>'}
+ if(beam?.second){const yy2=end+(up?1:-1)*6,otherX=beam.second==='hook'?stemX+(beam.hookLeft?-8:8):beam.second.x+(up?5.5:-5.5);m+=line(stemX,yy2,otherX,yy2,3.3)}
+ if(isShort(n)&&!beam){const sign=up?1:-1;for(let k=0;k<levels(n);k++)m+='<path d="M'+stemX+' '+(end+sign*k*6)+' q10 '+(sign*5)+' 8 '+(sign*15)+' q-1 '+(sign*3)+' -3 '+(sign*5)+'" stroke="currentColor" stroke-width="2.2" fill="none"/>'}
+ if(n.units===3||n.units===1.5)m+=el('circle',{cx:x+10,cy:yy+(n.p%2===0?-step:0),r:1.5,fill:'currentColor'});
  }m+='</g>'});
  const bx=left+barWidth;const last=r+j===measures.length-1;m+=line(bx,y(0),bx,y(8),last?2.8:1);if(last)m+=line(bx-4,y(0),bx-4,y(8),1);
  });
@@ -196,14 +273,16 @@ function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFr
 async function playScore(){
  if(playing){stopScore();return}if(!current)return;
  stopScore();const gen=++playGeneration;playing=true;$s('scorePlay').textContent='再生中';$s('scoreStop').disabled=false;
- try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration||activeTab!=='score'||document.hidden)return;const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08,events=current.measures.flat();let elapsed=0;const intervals=[];
- for(let i=0;i<events.length;i++){const n=events[i],t=start+elapsed,duration=n.units*unit;intervals.push({start:t,end:t+duration});elapsed+=duration;if(n.rest)continue;const o=ctx.createOscillator(),g=ctx.createGain();o.type='triangle';o.frequency.value=freq(n.midi-OFFSETS[current.trans]);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.22,t+.012);g.gain.setValueAtTime(.22,t+Math.max(.015,duration*.72));g.gain.linearRampToValueAtTime(0,t+duration*.91);o.connect(g);g.connect(master);o.start(t);o.stop(t+duration);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o)}
+ try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration||activeTab!=='score'||document.hidden)return;const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08,events=current.measures.flat();let elapsed=0,position=0;const intervals=[],warp=current.feel==='swing'?swingTime:x=>x;
+ for(let i=0;i<events.length;i++){const n=events[i],t=start+warp(position)*unit,duration=(warp(position+n.units)-warp(position))*unit;intervals.push({start:t,end:t+duration});position+=n.units;elapsed=warp(position)*unit;if(n.rest)continue;const o=ctx.createOscillator(),g=ctx.createGain();o.type='triangle';o.frequency.value=freq(n.midi-OFFSETS[current.trans]);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.22,t+.012);g.gain.setValueAtTime(.22,t+Math.max(.015,duration*.72));g.gain.linearRampToValueAtTime(0,t+duration*.91);o.connect(g);g.connect(master);o.start(t);o.stop(t+duration);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o)}
  let last=-1;const tick=()=>{if(gen!==playGeneration)return;const t=ctx.currentTime;if(t>=start+elapsed){stopScore();return}const i=intervals.findIndex(v=>t>=v.start&&t<v.end);if(i!==last){document.querySelector('#scorePaper .score-playing')?.classList.remove('score-playing');if(i>=0)document.querySelector('[data-score-event="'+i+'"]')?.classList.add('score-playing');last=i}playRaf=requestAnimationFrame(tick)};playRaf=requestAnimationFrame(tick);
  }catch(e){if(gen===playGeneration){stopScore();$s('scoreStatus').textContent=e.message}}
 }
 $s('scoreKey').innerHTML=KEYS.map((n,i)=>'<option value="'+i+'">'+label(n)+'</option>').join('');
 $s('scoreScale').innerHTML=Object.entries(SCALES).map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('');
 for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange'])$s(id).addEventListener('change',rebuild);
+$s('scoreStyle').innerHTML='<optgroup label="オリジナルの様式">'+Object.entries(STYLES).filter(([k,v])=>!v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup><optgroup label="名曲のモチーフ・変奏">'+Object.entries(STYLES).filter(([k,v])=>v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup>';
+$s('scoreStyle').addEventListener('change',()=>{const style=STYLES[$s('scoreStyle').value];if(style.scale)$s('scoreScale').value=style.scale;rebuild()});
 $s('scoreClef').addEventListener('change',()=>{$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
 $s('scoreGenerate').onclick=rebuild;$s('scorePlay').onclick=playScore;$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{stopScore();window.print()};
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current)rebuild();else renderScore()}else stopScore()}));
