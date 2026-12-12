@@ -69,7 +69,7 @@ function rebuild(){
 function renderScore(){
  if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,per=host.clientWidth>=530?2:1,W=per===2?680:360,step=5.3;
  let serial=0,markup='';
- const sharpOrder=[3,0,4,1,5,2,6],flatOrder=[6,2,5,1,4,0,3],sharpPositions=clef==='treble'?[8,5,9,6,3,7,4]:[8,5,9,6,3,7,4],flatPositions=[4,7,3,6,2,5,1];
+ const sharpOrder=[3,0,4,1,5,2,6],flatOrder=[6,2,5,1,4,0,3],sharpPositions=clef==='treble'?[8,5,9,6,3,7,4]:[6,3,7,4,1,5,2],flatPositions=clef==='treble'?[4,7,3,6,2,5,1]:[2,5,1,4,0,3,6];
  const signatureItems=(sig.some(x=>x>0)?sharpOrder:flatOrder).map((l,i)=>({a:sig[l],pos:(sig[l]>0?sharpPositions:flatPositions)[i]})).filter(x=>x.a);
  for(let r=0;r<measures.length;r+=per){const bars=measures.slice(r,r+per).map(m=>planAccidentals(m,sig)),d=bars.flat().filter(n=>!n.rest).map(n=>n.d-bottom),hi=Math.max(8,...d),lo=Math.min(0,...d),Y=22+(hi+4)*step,H=Y-lo*step+34,y=p=>Y-p*step;
  let m='';for(let p=0;p<=8;p+=2)m+=line(8,y(p),W-8,y(p),.8);
