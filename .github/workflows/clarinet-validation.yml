@@ -17,7 +17,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install audio decoder
         run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Cache labelled clarinet recordings
+        uses: actions/cache@v4
+        with:
+          path: _pitch_test/iowa
+          key: iowa-clarinet-ff-labelled-v1
       - name: Download labelled clarinet recordings
-        run: python3 scripts/prepare_clarinet_test.py
+        run: test -f _pitch_test/iowa/manifest.json || python3 scripts/prepare_clarinet_test.py
       - name: Evaluate actual pitch detector
         run: node scripts/test_clarinet_recordings.cjs

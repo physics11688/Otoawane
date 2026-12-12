@@ -2,19 +2,19 @@ const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_pro
 const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSpectrum('),end=app.indexOf('function syncEcho(',start);
 const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(start,end)+';return detectPitch')();
 const dir='_pitch_test/iowa',rows=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));
-const totals={files:0,correct:0,wrong:0,missing:0,octave:0,thirdHarmonic:0,frames:0};
+const totals={files:0,correct:0,wrong:0,missing:0,octave:0,thirdHarmonic:0,frames:0},baseline={correct:0,wrong:0,missing:0};
 for(const row of rows){
  const data=cp.execFileSync('ffmpeg',['-nostdin','-v','error','-i',path.join(dir,row.file),'-ac','1','-ar','48000','-f','f32le','pipe:1'],{maxBuffer:32*1024*1024}),x=new Float32Array(data.buffer,data.byteOffset,Math.floor(data.byteLength/4));
  let peak=0;for(const v of x)peak=Math.max(peak,Math.abs(v));const counts={correct:0,wrong:0,missing:0,octave:0,thirdHarmonic:0},errors={};
  for(let i=8192;i<=x.length;i+=4096){
   const b=x.subarray(i-8192,i);let rms=0;for(const v of b)rms+=v*v;rms=Math.sqrt(rms/b.length);
   if(rms<Math.max(peak*.04,.0001))continue;
-  const p=detect(b,48000);if(!p){counts.missing++;continue}
+  const old=detect(b,48000);if(!old)baseline.missing++;else if(Math.abs(69+12*Math.log2(old.f/440)-row.midi)<.5)baseline.correct++;else baseline.wrong++;const p=detect(b,48000,false,'bb-clarinet');if(!p){counts.missing++;continue}
   const m=69+12*Math.log2(p.f/440),delta=Math.round(m)-row.midi;
   if(Math.abs(m-row.midi)<.5)counts.correct++;
   else{counts.wrong++;if(Math.abs(delta)===12)counts.octave++;if(Math.abs(delta)===19)counts.thirdHarmonic++;errors[delta]=(errors[delta]||0)+1;}
  }
  const frames=counts.correct+counts.wrong+counts.missing;totals.files++;totals.frames+=frames;for(const k in counts)totals[k]+=counts[k];console.log('CLARINET_NOTE '+JSON.stringify({note:row.note,writtenMidi:row.midi+2,...counts,frames,errors}));
 }
-console.log('CLARINET_TOTAL '+JSON.stringify({...totals,accuracy:totals.correct/totals.frames}));
+console.log('CLARINET_TOTAL '+JSON.stringify({...totals,accuracy:totals.correct/totals.frames,baseline}));
 if(!totals.frames||totals.correct/totals.frames<.99)process.exitCode=1;
