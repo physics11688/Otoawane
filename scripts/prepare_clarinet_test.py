@@ -13,7 +13,7 @@ entries = {}
 for href in p.links:
     url = urllib.parse.urljoin(PAGE, href.replace(" ", "%20"))
     name = urllib.parse.unquote(urllib.parse.urlsplit(url).path).rsplit("/",1)[-1]
-    m = re.fullmatch(r"BbClarinet\.ff\.([A-G]b?)([3-6])\.stereo\.aiff", name, re.I)
+    m = re.fullmatch(r"BbClarinet\.ff\.([A-G]b?)([3-6])\.stereo\.aiff?", name, re.I)
     if not m or urllib.parse.urlsplit(url).hostname != "theremin.music.uiowa.edu": continue
     note, octave = m.group(1), int(m.group(2))
     if note not in notes: continue
