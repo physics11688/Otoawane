@@ -108,7 +108,7 @@ function respellShifted(n,m,d,sig){
 // Key change affects concert pitch; instrument change affects notation only.
 function retuneExcerpt(old,v,explicitDelta=null){
  const keyDelta=explicitDelta===null?mod(v.concert-old.concert+6,12)-6:explicitDelta;
- const writtenDelta=keyDelta+OFFSETS[v.trans]-OFFSETS[old.trans]+12*(v.oct-old.oct);
+ const writtenDelta=old.clef!==v.clef?rootFor(v.concert,v.trans,v.oct,old.kind).midi-old.root.midi:keyDelta+OFFSETS[v.trans]-OFFSETS[old.trans]+12*(v.oct-old.oct);
  const midi=old.root.midi+writtenDelta,root=rootFor(v.concert,v.trans,Math.floor(midi/12)-1,old.kind),sig=signature(root,old.kind);
  if(root.midi!==midi)throw Error('移調の基準音が一致しません。');
  const dia=root.d-old.root.d;
@@ -290,11 +290,19 @@ function renderScore(){
  }host.innerHTML=markup;
 }
 function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scoreStop').disabled=true;document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
+// Bass notes retain their fundamental; integer harmonics improve pitch cues on small speakers.
+function scoreHarmonics(hz){
+ if(hz>=220)return null;
+ const amount=Math.min(1,Math.max(0,(220-hz)/120));
+ const base=[0,1,0,1/9,0,1/25,0,1/49,0,1/81,0,1/121,0];
+ const rich=[0,1,.84,.72,.60,.48,.38,.30,.24,.19,.15,.12,.095];
+ return Float32Array.from(base,(v,i)=>i===0?0:v*(1-amount)+rich[i]*amount);
+}
 async function playScore(){
  if(playing){stopScore();return}if(!current)return;if(current.practice&&!validDisplayedExcerpt(current)){$s('scoreStatus').textContent='長い休止区間があるため再生できません。';return;}
  stopScore();const gen=++playGeneration;playing=true;$s('scorePlay').textContent='再生中';$s('scoreStop').disabled=false;
- try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration||activeTab!=='score'||document.hidden)return;const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08,events=current.measures.flat();const timeline=scoreTimeline(current.measures,current.feel),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit}));
- for(const n of timeline.attacks){const t=start+n.start*unit,duration=(n.end-n.start)*unit;const o=ctx.createOscillator(),g=ctx.createGain();o.type='triangle';o.frequency.value=freq(n.midi-OFFSETS[current.trans]);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.22,t+.012);g.gain.setValueAtTime(.22,t+Math.max(.015,duration*.72));g.gain.linearRampToValueAtTime(0,t+duration*.91);o.connect(g);g.connect(master);o.start(t);o.stop(t+duration);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o)}
+ try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration||activeTab!=='score'||document.hidden)return;const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08,events=current.measures.flat();const timeline=scoreTimeline(current.measures,current.feel),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit})),waves=new Map();
+ for(const n of timeline.attacks){const t=start+n.start*unit,duration=(n.end-n.start)*unit;const o=ctx.createOscillator(),g=ctx.createGain();const hz=freq(n.midi-OFFSETS[current.trans]);o.frequency.value=hz;o.type='triangle';const harmonics=scoreHarmonics(hz);if(harmonics&&typeof ctx.createPeriodicWave==='function'){if(!waves.has(hz))waves.set(hz,ctx.createPeriodicWave(new Float32Array(harmonics.length),harmonics));o.setPeriodicWave(waves.get(hz));}const level=harmonics?.length? .22+.12*Math.min(1,Math.max(0,(220-hz)/120)):.22;const attack=Math.min(.012,duration*.2),releaseStart=duration*.88;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+attack);g.gain.setValueAtTime(level,t+releaseStart);g.gain.linearRampToValueAtTime(0,t+duration);o.connect(g);g.connect(master);o.start(t);o.stop(t+duration);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o)}
  let last=-1;const tick=()=>{if(gen!==playGeneration)return;const t=ctx.currentTime;if(t>=start+elapsed){stopScore();return}const i=intervals.findIndex(v=>t>=v.start&&t<v.end);if(i!==last){document.querySelector('#scorePaper .score-playing')?.classList.remove('score-playing');if(i>=0)document.querySelector('[data-score-event="'+i+'"]')?.classList.add('score-playing');last=i}playRaf=requestAnimationFrame(tick)};playRaf=requestAnimationFrame(tick);
  }catch(e){if(gen===playGeneration){stopScore();$s('scoreStatus').textContent=e.message}}
 }
@@ -302,7 +310,7 @@ $s('scoreKey').innerHTML=KEYS.map((n,i)=>'<option value="'+i+'">'+label(n)+'</op
 $s('scoreScale').innerHTML=Object.entries(SCALES).map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('');
 for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRange','scoreCorpusWork'])$s(id).addEventListener('change',rebuild);
 for(const id of ['scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',()=>{updateWorkChoices();rebuild()});
-$s('scoreClef').addEventListener('change',()=>{if($s('scoreMode').value!=='corpus')$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
+$s('scoreClef').addEventListener('change',()=>{$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
 $s('scoreOctDown').onclick=()=>changePitch(0,-1);$s('scoreOctUp').onclick=()=>changePitch(0,1);$s('scoreSemiDown').onclick=()=>changePitch(-1,0);$s('scoreSemiUp').onclick=()=>changePitch(1,0);
 $s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scorePlay').onclick=playScore;$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{stopScore();window.print()};
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current)rebuild();else renderScore()}else stopScore()}));
