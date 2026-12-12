@@ -18,6 +18,10 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-save --ignore-scripts pitchy@4.1.0 pitchfinder@2.3.4
+      - name: Install and verify audio decoder
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          ffmpeg -version
       - run: npm ls pitchy pitchfinder
       - uses: actions/cache@v4
         with:
