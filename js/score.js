@@ -399,8 +399,9 @@ function transposeExcerpt(entry,from,bars,concert,trans,oct,octaves){
  const all=measures.flat();for(let i=0;i<all.length;i++){const n=all[i];if(n.tieIn&&(!all[i-1]?.tieOut||all[i-1].midi!==n.midi))return null;if(n.tieOut&&(!all[i+1]?.tieIn||all[i+1].midi!==n.midi))return null}
  return {root,sig,kind,measures,meter:entry.meter,feel:'original',credit:entry.composer+' ／ '+entry.title+' ／ 原譜の通し小節 '+(entry.start+from)+'–'+(entry.start+from+bars-1)+' ／ '+(entry.modeKnown?'原調の長短を保持':'調号基準で移調（長短未指定）'),entry,from};
 }
+const seenWorks=new Set();
 function selectRealExcerpt(data,group,meter,bars,concert,trans,oct,octaves,pattern,rng=Math.random,previous=null){
- const options=[];
+ const byWork=new Map();
  for(const entry of data.entries){
   if(group!=='all'&&entry.group!==group||meter!=='all'&&entry.meter.join('/')!==meter)continue;
   for(let from=0;from<=entry.bars.length-bars;from++){
@@ -408,22 +409,39 @@ function selectRealExcerpt(data,group,meter,bars,concert,trans,oct,octaves,patte
    if(notes.length<4||Math.max(...notes.map(n=>n[0]))-Math.min(...notes.map(n=>n[0]))>12*octaves||(flat[0][3]&1)||(flat.at(-1)[3]&2))continue;
    const attacks=notes.filter(n=>!(n[3]&1)),steps=attacks.slice(1).map((n,i)=>Math.abs(n[0]-attacks[i][0]));
    if(pattern==='step'&&steps.some(x=>x>2)||pattern==='leap'&&!steps.some(x=>x>=5))continue;
-   const id=entry.id+':'+from,value=transposeExcerpt(entry,from,bars,concert,trans,oct,octaves);
-   if(value)options.push({id,value,quality:(flat.at(-1)[0]===null?2:flat.at(-1)[2]>=12?1:0)+(from===0?1:0)});
+   const id=entry.source+'|'+(entry.start+from)+'|'+bars,option={id,entry,from,quality:(flat.at(-1)[0]===null?2:flat.at(-1)[2]>=12?1:0)+(from===0?1:0)};
+   if(previous===id){const value=transposeExcerpt(entry,from,bars,concert,trans,oct,octaves);if(value)return {...value,id}}
+   if(!byWork.has(entry.source))byWork.set(entry.source,new Map());
+   byWork.get(entry.source).set(id,option);
   }
  }
- if(!options.length)throw Error('条件に合う原曲フレーズがありません。小節数・音域・音の動きを変えてください。');
- if(previous){const match=options.find(x=>x.id===previous);if(match)return {...match.value,id:match.id}}
- let pool=options.filter(x=>!seenExcerpts.has(x.id));if(!pool.length){seenExcerpts.clear();pool=options}
- const weights=pool.map(x=>1+x.quality*.6);let at=rng()*weights.reduce((a,b)=>a+b,0),chosen=pool.at(-1);
- for(let i=0;i<pool.length;i++){at-=weights[i];if(at<=0){chosen=pool[i];break}}
- seenExcerpts.add(chosen.id);return {...chosen.value,id:chosen.id};
+ // Uniform selection by source work, not by number of overlapping windows.
+ // Try different works first. Only transpose the candidate actually selected.
+ for(let pass=0;pass<2;pass++){
+  const works=[...byWork.keys()].filter(k=>pass===1||!seenWorks.has(k));
+  if(pass===1)seenWorks.clear();
+  while(works.length){
+   const wi=Math.min(works.length-1,Math.floor(rng()*works.length)),work=works.splice(wi,1)[0];
+   let pool=[...byWork.get(work).values()].filter(x=>!seenExcerpts.has(x.id));
+   if(!pool.length)pool=[...byWork.get(work).values()];
+   while(pool.length){
+    const weights=pool.map(x=>1+x.quality*.6);let at=rng()*weights.reduce((a,b)=>a+b,0),i=0;
+    for(;i<pool.length-1;i++){at-=weights[i];if(at<=0)break}
+    const chosen=pool.splice(i,1)[0],value=transposeExcerpt(chosen.entry,chosen.from,bars,concert,trans,oct,octaves);
+    if(!value)continue;
+    seenWorks.add(work);seenExcerpts.add(chosen.id);return {...value,id:chosen.id};
+   }
+  }
+ }
+ throw Error('条件に合う原曲フレーズがありません。小節数・音域・音の動きを変えてください。');
 }
 async function loadExcerptLibrary(){
  if(excerptLibrary)return excerptLibrary;
  if(!excerptLoading)excerptLoading=Promise.all(['seed.json','library.json'].map(name=>fetch('assets/score-library/'+name,{cache:'no-cache'}).then(r=>r.ok?r.json():null).catch(()=>null))).then(models=>{
   const entries=new Map();
-  for(const model of models)if(model?.schema===2&&Array.isArray(model.entries))for(const e of model.entries){if(e.id&&e.title&&e.source&&e.bars?.length>=4&&Array.isArray(e.meter))entries.set(e.id,e)}
+  // The full library supersedes bundled entries of the same source; seed is fallback only.
+  const expanded=Array.isArray(models[1]?.entries)?new Set(models[1].entries.map(e=>e.source)):new Set();
+  for(const [i,model] of models.entries())if(model?.schema===2&&Array.isArray(model.entries))for(const e of model.entries){if(e.id&&e.title&&e.source&&e.bars?.length>=4&&Array.isArray(e.meter)&&(i!==0||!expanded.has(e.source)))entries.set(e.source+'|'+e.start,e)}
   if(!entries.size)throw Error('実曲データを取得できません。');
   excerptLibrary={entries:[...entries.values()]};
   const groups=[...new Set(excerptLibrary.entries.map(e=>e.group))];
@@ -446,7 +464,7 @@ function settings(){return {concert:+$s('scoreKey').value,trans:$s('scoreTrans')
 function rebuild(){
  stopScore();const mode=$s('scoreMode').value,corpus=mode==='corpus',practice=mode!=='scale',style=$s('scoreStyle').value||'free',theme=practice&&!corpus&&STYLES[style]?.theme;
  $s('scoreScale').disabled=!!theme||corpus;$s('scorePattern').disabled=!!theme;$s('scoreForm').disabled=!!theme||corpus;
- $s('scoreStyle').disabled=corpus;$s('scoreRhythm').disabled=corpus;$s('scoreChromatic').disabled=corpus;
+ $s('scoreStyle').disabled=corpus;$s('scoreRhythm').disabled=corpus;$s('scoreChromatic').disabled=corpus;for(const id of ['scoreStyle','scoreRhythm','scoreForm','scoreChromatic'])$s(id).parentElement.hidden=corpus;
  $s('scoreCorpusControls').hidden=!corpus;$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
  if(theme)$s('scoreScale').value=STYLES[style].scale;
  
@@ -467,7 +485,7 @@ function rebuild(){
   const link=$s('scoreSourceLink');link.href=result.entry.source;link.textContent='原曲・出典を開く（'+result.entry.license+'）';link.hidden=false;
  }else result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style,$s('scoreForm').value,$s('scoreChromatic').value||'auto'):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
  }catch(e){current=null;$s('scorePaper').innerHTML='';$s('scoreStatus').textContent=e.message;return}
- current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(corpus?'原曲抜粋 '+result.meter.join('/'):practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
+ current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=(corpus&&!result.entry.modeKnown?'調号基準（長短未指定）':SCALES[v.kind][0])+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(corpus?'原曲抜粋 '+result.meter.join('/'):practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
  const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];
  $s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';
  $s('scoreNotes').textContent=practice?(result.credit||'生成練習譜')+(result.feel==='swing'?' ／ 8分音符はスウィングで再生。':'')+(GROOVES.has(result.feel)?' ／ タイ '+result.measures.flat().filter(n=>n.tieOut).length+' 箇所（タイは再発音しません）。':''):result.notes.map(n=>n.name).join(' – ');
