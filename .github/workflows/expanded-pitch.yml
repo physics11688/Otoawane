@@ -1,0 +1,32 @@
+name: Expanded real recording benchmark
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/prepare_expanded_pitch_test.py'
+      - 'scripts/test_expanded_pitch.cjs'
+      - '.github/workflows/expanded-pitch.yml'
+      - 'js/app.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install decoder
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - uses: actions/cache@v4
+        with:
+          path: _pitch_test/expanded
+          key: iowa-expanded-pitch-v1
+      - name: Collect real recordings
+        run: python3 scripts/prepare_expanded_pitch_test.py
+      - name: Benchmark unchanged app detector
+        run: node scripts/test_expanded_pitch.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitch-report
+          path: pitch-report.json
