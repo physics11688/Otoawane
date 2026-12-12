@@ -342,7 +342,7 @@ $s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound'
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current||current.practice!==($s('scoreMode').value==='corpus'))rebuild();else renderScore()}else stopScore()}));
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(activeTab==='score')renderScore()},120)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScore()});window.addEventListener('pagehide',stopScore);
-globalThis.practiceScalePlan=()=>{if(!current||current.practice)return null;const tl=scoreTimeline(current.measures);return {notes:tl.attacks.map(n=>({m:scorePlaybackPitch(n.midi,current.trans,playbackOctave()),start:n.start,end:n.end})),duration:tl.duration,tempo:Math.max(40,Math.min(220,+$s('scoreTempo').value||100))}};
+globalThis.practiceScalePlan=()=>{if(!current||current.practice)return null;const tl=scoreTimeline(current.measures);return {notes:tl.attacks.map(n=>({m:scorePlaybackPitch(n.midi,current.trans,playbackOctave()),start:n.start,end:n.end,index:tl.frames.findIndex(f=>f.start===n.start)})),duration:tl.duration,tempo:Math.max(40,Math.min(220,+$s('scoreTempo').value||100))}};
 rebuild();
 
 })();
