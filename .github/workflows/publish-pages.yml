@@ -28,6 +28,26 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           python3 scripts/prepare_models.py _site/assets/models
+      - name: Cache selected TinySOL recordings
+        uses: actions/cache@v4
+        with:
+          path: _site/assets/models/research/tinysol
+          key: otoawane-tinysol-v6-selection-1
+      - name: Prepare TinySOL (natural recordings)
+        timeout-minutes: 15
+        continue-on-error: true
+        run: python3 scripts/prepare_research_models.py tinysol _site/assets/models/research/tinysol
+      - name: Cache selected Good-sounds recordings
+        uses: actions/cache@v4
+        with:
+          path: _site/assets/models/research/goodsounds
+          key: otoawane-goodsounds-selection-1
+      - name: Prepare Good-sounds (noncommercial)
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          python3 -m pip install --user remotezip
+          python3 scripts/prepare_research_models.py goodsounds _site/assets/models/research/goodsounds
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
