@@ -48,6 +48,15 @@ jobs:
         run: |
           python3 -m pip install --user remotezip
           python3 scripts/prepare_research_models.py goodsounds _site/assets/models/research/goodsounds
+      - name: Cache learned score model
+        uses: actions/cache@v4
+        with:
+          path: _site/assets/score-model
+          key: otoawane-score-corpus-v1
+      - name: Train model on public-domain scores
+        timeout-minutes: 15
+        continue-on-error: true
+        run: python3 scripts/train_score_corpus.py _site/assets/score-model/model.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
