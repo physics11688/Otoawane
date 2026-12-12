@@ -121,29 +121,140 @@ function scoreTimeline(measures,feel){
  return {frames,attacks,duration:warp(position)};
 }
 function swingTime(units){const beat=Math.floor((units+1e-8)/2)*2,part=units-beat;return beat+(part<=1?part*4/3:4/3+(part-1)*2/3)}
-function makeTheme(concert,trans,oct,kind,bars,rhythm,rng,octaves,style){
- const def=STYLES[style],{root,notes,sig}=makeScale(concert,trans,oct,kind,'up'),measures=[];
- const candidates=notes.filter(n=>n.midi<=root.midi+12*octaves);
- const closest=(offset)=>candidates.reduce((best,n)=>Math.abs(n.midi-root.midi-offset)<Math.abs(best.midi-root.midi-offset)?n:best,candidates[0]);
- const pick=a=>a[Math.floor(rng()*a.length)];
- const mode=resolvedRhythm(style,rhythm);
- for(let b=0;b<bars;b++){const pos=b%4,phrase=Math.floor(b/4),source=def.theme[pos];
-  // First statement quotes the recognizable motif; later statements vary rhythm and contour.
-  const offsets=source.filter(x=>x[0]!==null).map(x=>x[0]);
-  let bar=[];
-  if(mode==='theme'&&phrase===0){bar=source.map(([p,units])=>p===null?{rest:true,units}:{...closest(p),units})}
-  else{
-   const r=RHYTHMS[mode==='theme'?'mix':mode]||RHYTHMS.mix;
-   const lengths=pick(pos===3?r.cadence:pos===1?r.answer:r.motif);
-   const shift=phrase>0&&pos!==3?(phrase%2===1?2:0):0;
-   const slots=rhythmSlots(lengths,pos===1&&lengths.length>=4),count=slots.filter(x=>!x.rest).length;let j=0;bar=slots.map(slot=>{if(slot.rest)return slot;const at=Math.round(j*(offsets.length-1)/Math.max(1,count-1));const offset=pos===3&&j===count-1?0:offsets[at]+shift;j++;return {...closest(offset),units:slot.units}});
-  }
-  measures.push(bar);
+// Harmonic roles are contextual preferences, not an accompaniment or a claim that
+// every scale has Western functional harmony. Modal/pentatonic music has its own anchors.
+const TONAL_MAJOR=new Set(['major','majorPent','majorBlues','melodicChromatic','blueAdded']);
+const TONAL_MINOR=new Set(['naturalMinor','harmonicMinor','melodicMinor','minorPent']);
+const JAZZ_STYLES=new Set(['swing','bebop','blues','funk','rag','latin']);
+const TRIAD_STYLES=new Set(['fanfare','march','baroque']);
+const SONG_STYLES=new Set(['lyrical','ballad','folk','celtic','tango']);
+function harmonicPlan(kind,style,b,bars){
+ const last=b===bars-1,part=Math.floor(b/(bars/4)),pos=b%4;
+ if(last)return {first:[7,2,11,10],second:[0,3,4,7],landing:[0]};
+ if(kind==='blues'||kind==='blueAltered'||(style==='blues'&&kind==='blueAdded')){
+  const roots=bars===4?[0,5,7,0]:[0,0,5,5,0,0,7,0],r=roots[b%roots.length];
+  return {first:[r,r+3,r+7,r+10].map(x=>mod(x,12)),second:[r,r+3,r+7,r+10].map(x=>mod(x,12)),landing:[r,0,7,3]};
  }
- return {root,sig,measures:applyTies(measures,mode),style,feel:mode,credit:def.credit};
+ if(TONAL_MAJOR.has(kind)||TONAL_MINOR.has(kind)){
+  const minor=TONAL_MINOR.has(kind),third=minor?3:4,tonic=[0,third,7],sub=minor?[5,8,0]:[5,9,0],dom=[7,11,2,5];
+  const rel=minor?[8,0,3]:[9,0,4],two=minor?[2,5,8]:[2,5,9];
+  let chord=([tonic,sub,dom,tonic][pos]);
+  if(JAZZ_STYLES.has(style))chord=[tonic,rel,two,dom][pos];
+  else if(style==='baroque')chord=[tonic,dom,rel,two][pos];
+  else if(SONG_STYLES.has(style))chord=[tonic,rel,sub,dom][pos];
+  if(b===bars-2)chord=dom;
+  return {first:chord,second:chord,landing:chord};
+ }
+ const pcs=SCALES[kind][1],fifth=pcs.reduce((a,x)=>Math.abs(x-7)<Math.abs(a-7)?x:a,0);
+ const characteristic=pcs.includes(6)?6:pcs.includes(1)?1:pcs.includes(11)?11:pcs.includes(3)?3:pcs[1];
+ const anchors=part%2?[fifth,characteristic,0]:[0,fifth,characteristic];
+ return {first:anchors,second:anchors,landing:b===bars-2?[fifth,characteristic,0]:anchors};
 }
-
-
+function nearestOffset(notes,root,target){
+ return notes.reduce((best,n)=>Math.abs(n.midi-root.midi-target)<Math.abs(best.midi-root.midi-target)?n:best,notes[0]).midi-root.midi;
+}
+// Resample a motif by its sounding time rather than array index. Preserve the melodic
+// anchors and insert a passing note only when a finer rhythm leaves room for it.
+function reshapeMotif(model,lengths,notes,root){
+ const slots=rhythmSlots(lengths),sounding=model.filter(n=>n.offset!==null);
+ let cursor=0;const source=model.map(n=>{const v={...n,start:cursor,end:cursor+n.units};cursor+=n.units;return v});
+ let at=0;const soundingSlots=slots.filter(n=>!n.rest),count=soundingSlots.length;let j=0;
+ return slots.map(slot=>{
+  const time=at;at+=slot.units;if(slot.rest)return {...slot,offset:null};
+  if(j===0){j++;return {...slot,offset:sounding[0].offset}}
+  if(j===count-1){j++;return {...slot,offset:sounding.at(-1).offset}}
+  j++;
+  let k=source.findIndex(n=>time>=n.start-1e-6&&time<n.end-1e-6);if(k<0)k=source.length-1;
+  let n=source[k];if(n.offset===null){n=source.slice(k+1).find(x=>x.offset!==null)||source.slice(0,k).reverse().find(x=>x.offset!==null)||source[0]}
+  const following=source.slice(k+1).find(x=>x.offset!==null);
+  let offset=n.offset;
+  if(following&&slot.units<n.units-1e-6&&time>n.start+.2&&Math.abs(following.offset-offset)>=3){
+   offset=nearestOffset(notes,root,(offset+following.offset)/2);
+  }
+  return {...slot,offset};
+ });
+}
+// Second-order beam search: evaluate the previous two notes, not just the distance
+// from a target. Keep the original contour unless a musical connection requires change.
+function voicePhrase(draft,notes,root,kind,style,pattern,rng,lockedBars=0){
+ const targets=[];let gap=0;const bars=draft.length;
+ draft.forEach((bar,b)=>{let at=0;const sounding=bar.filter(n=>!n.rest),last=sounding.at(-1),first=sounding[0],harm=harmonicPlan(kind,style,b,bars);
+  for(const n of bar){const start=at;at+=n.units;if(n.rest){gap+=n.units;continue}
+   const next={...n,b,start,gap,first:n===first,last:n===last,harm,locked:b<lockedBars,final:b===bars-1&&n===last};gap=0;targets.push(next)}
+ });
+ const offsets=notes.map(n=>n.midi-root.midi),stepMode=pattern==='step',leapMode=pattern==='leap',triad=TRIAD_STYLES.has(style),song=SONG_STYLES.has(style),jazz=JAZZ_STYLES.has(style);
+ const aim=targets.map(t=>nearestOffset(notes,root,t.desired));
+ let states=[{i:-1,delta:0,repeat:0,cost:0,link:null}];
+ for(let j=0;j<targets.length;j++){
+  const t=targets[j],goal=aim[j],previousTarget=j?aim[j-1]:goal,wanted=goal-previousTarget,
+   beat=scoreTicks(t.start)%12===0,heavy=scoreTicks(t.start)%24===0,long=t.units>=2.99,
+   phraseEdge=t.last&&(t.b===bars-2||t.b===bars-1||(t.b+1)%(bars/4)===0),
+   chord=t.start<4?t.harm.first:t.harm.second,desiredPc=mod(goal,12);
+  const keep=new Map();
+  for(const st of states)for(let i=0;i<notes.length;i++){
+   const x=offsets[i],pc=mod(x,12),prev=st.i<0?x:offsets[st.i],delta=x-prev,dist=Math.abs(delta),steps=st.i<0?0:Math.abs(i-st.i),same=st.i>=0&&dist===0;
+   if(t.locked&&x!==goal)continue;
+   if(t.final&&!t.locked&&pc!==0)continue;
+   if(st.i>=0&&!t.locked&&(stepMode&&steps>1||!stepMode&&dist>12))continue;
+   if(st.i>=0&&!t.locked&&t.gap<1&&!triad&&!leapMode&&dist>7&&Math.abs(wanted)<8)continue;
+   let cost=st.cost+(t.locked?0:Math.abs(x-goal)*(song?2.8:jazz?2.4:2.6));
+   if(!t.locked){
+    // Longer/stronger tones favour contextual anchors, while short offbeat
+    // passing notes are not forced onto a chord.
+    const nonChord=!chord.includes(pc);
+    if(nonChord&&(heavy||long))cost+=(long?1.6:.65)*(jazz?.65:1);
+    if(phraseEdge&&!t.harm.landing.includes(pc))cost+=1.8;
+    if(t.final){cost+=Math.abs(x-goal)*.3;if(st.i>=0&&dist>4)cost+=4+(dist-4)*1.2}
+    if(st.i>=0){
+     const boundary=t.first&&t.b!==targets[j-1].b,relax=t.gap>=1?.45:1;
+     if(!same&&wanted!==0&&Math.sign(delta)!==Math.sign(wanted))cost+=1.2;
+     if(same&&wanted!==0)cost+=2.0;
+     if(!same&&wanted===0)cost+=1.5;
+     if(same&&st.repeat>=2&&wanted!==0)cost+=3;
+     if(boundary&&dist>5)cost+=(dist-5)*1.5*relax;
+     if(dist>7)cost+=(dist-7)*(triad?.4:leapMode?.7:1.7)*relax;
+     if(Math.abs(st.delta)>=5&&t.gap<1&&!triad){
+      if(delta*st.delta>0&&dist>=3)cost+=3+(dist-3)*.65;
+      if(delta*st.delta<0&&dist<=3&&dist>0)cost-=.6;
+     }
+     if(j>=2&&st.link?.i===i&&dist>0&&Math.abs(st.delta)>=3&&Math.abs(wanted)<3)cost+=1.5;
+     if(leapMode&&dist<3&&wanted!==0)cost+=.55;
+     if(!leapMode&&song&&t.units<=1&&dist>=5)cost+=1.3;
+    }
+   }
+   cost+=rng()*.025;
+   const repeat=same?Math.min(4,st.repeat+1):0,key=i+'|'+delta+'|'+repeat;
+   if(!keep.has(key)||cost<keep.get(key).cost)keep.set(key,{i,delta,repeat,cost,link:st});
+  }
+  if(!keep.size)throw Error('指定の音域で旋律を接続できません。');
+  // Diversity by current pitch avoids pruning the only reachable ending in step mode.
+  const sorted=[...keep.values()].sort((a,b)=>a.cost-b.cost),counts=new Map();states=[];
+  for(const v of sorted){const n=counts.get(v.i)||0;if(n>=4)continue;counts.set(v.i,n+1);states.push(v)}
+ }
+ let best=states.reduce((a,b)=>b.cost<a.cost?b:a),path=[];
+ while(best?.i>=0){path.push(best.i);best=best.link}path.reverse();let j=0;
+ return draft.map(bar=>bar.map(n=>n.rest?{rest:true,units:n.units}:{...notes[path[j++]],units:n.units}));
+}
+function makeTheme(concert,trans,oct,kind,bars,rhythm,rng,octaves,style){
+ const def=STYLES[style],{root,notes,sig}=makeScale(concert,trans,oct,kind,'up'),candidates=notes.filter(n=>n.midi<=root.midi+12*octaves);
+ const mode=resolvedRhythm(style,rhythm),native=mode==='theme',draft=[],pick=a=>a[Math.floor(rng()*a.length)];
+ for(let b=0;b<bars;b++){
+  const pos=b%4,phrase=Math.floor(b/4),source=def.theme[pos].map(([offset,units])=>({offset,units}));
+  // Keep an entire first statement intact. A variation changes rhythm or adds a
+  // small passing motion without arbitrarily shifting the whole original tune.
+  let slots;
+  if(native&&phrase===0)slots=source.map(n=>({...n,rest:n.offset===null}));
+  else if(native&&phrase%2===0)slots=source.map(n=>({...n,rest:n.offset===null}));
+  else {
+   const r=RHYTHMS[native?'mix':mode]||RHYTHMS.mix;
+   slots=reshapeMotif(source,pick(pos===3?r.cadence:pos===1?r.answer:r.motif),candidates,root);
+  }
+  draft.push(slots.map(n=>n.rest||n.offset===null?{rest:true,units:n.units}:{units:n.units,desired:n.offset}));
+ }
+ const last=draft.at(-1);if(!native||bars>4){const n=last.filter(n=>!n.rest).at(-1);n.desired=0}
+ const voiced=voicePhrase(draft,candidates,root,kind,style,'mix',rng,native?4:0);
+ return {root,sig,measures:applyTies(voiced,mode),style,feel:mode,credit:def.credit+' ／ 原旋律の音程関係を優先した変奏'};
+}
 const MELODY_BANK={"swing":["r:1 7:1 10:2 7:1 6:1 5:2","3:2 5:1 6:1 7:1 r:1 10:1 7:1","10:1 7:2 5:1 3:2 r:1 5:1","0:3 3:1 5:1 7:1 10:2","12:1 10:1 7:1 5:1 6:2 7:2","5:1 3:2 0:1 r:2 3:1 5:1","7:2 r:1 7:1 6:1 5:1 3:2","3:1 5:1 7:2 5:1 3:1 0:2"],"bebop":["7:1 9:1 10:1 11:1 12:1 10:1 9:1 7:1","0:1 4:1 7:1 10:1 9:1 7:1 5:1 2:1","10:.5 9:.5 8:.5 7:.5 4:1 5:1 6:1 7:1 9:2","2:1 5:1 9:1 12:1 11:1 10:1 7:1 4:1","7:2 r:1 9:1 10:1 9:1 7:1 5:1","12:1 9:1 7:1 5:1 4:1 2:1 1:1 0:1","4:1 7:1 9:1 10:1 7:1 5:1 4:1 2:1","r:1 5:1 7:1 8:1 9:1 10:1 9:1 7:1"],"blues":["0:2 3:1 5:1 6:1 7:3","r:1 7:1 7:2 10:1 7:1 5:2","12:2 10:1 7:1 6:2 5:2","3:1 5:2 3:1 0:2 r:2","5:1 6:1 7:2 7:1 5:1 3:2","7:3 10:1 7:2 r:2","r:2 0:1 3:1 5:2 6:1 5:1","10:1 7:1 5:2 3:2 0:2"],"rag":["0:1 4:2 7:1 4:1 5:2 7:1","r:1 9:1 7:2 5:1 4:1 2:2","4:2 7:1 9:2 7:1 4:2","7:1 12:2 9:1 7:1 4:2 5:1","2:1 5:2 7:1 5:1 2:2 4:1","9:2 9:1 7:1 5:2 4:2","r:1 4:2 2:1 4:1 7:2 9:1","7:1 5:1 4:1 2:1 0:4"],"latin":["r:1 4:2 7:1 5:2 4:2","7:1 9:2 7:1 r:1 5:1 4:2","0:3 4:3 7:2","5:2 r:1 7:2 9:1 7:2","9:1 7:1 5:2 4:1 5:1 7:2","r:1 2:1 4:2 5:1 7:2 5:1","4:2 4:1 5:2 7:1 9:2","7:1 5:2 2:1 0:4"],"march":["0:3 7:1 7:2 4:2","5:1.5 7:.5 9:2 7:3 5:1","0:2 4:2 7:2 12:2","12:3 11:1 9:2 7:2","4:1.5 4:.5 5:2 7:2 5:2","7:2 4:2 0:2 2:2","5:3 4:1 2:2 7:2","4:2 2:2 0:4"],"baroque":["0:.5 2:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 4:.5 5:.5 7:.5 9:.5 7:.5 5:.5 4:.5 2:.5","0:1 4:1 7:1 4:1 2:1 5:1 9:1 5:1","7:1 5:1 4:1 5:1 4:1 2:1 0:1 2:1","4:1 7:1 12:1 7:1 5:1 9:1 12:1 9:1","9:.5 7:.5 5:.5 4:.5 5:1 7:1 4:.5 2:.5 0:.5 2:.5 4:2","2:1 4:1 5:1 2:1 4:1 5:1 7:1 4:1","12:1 11:1 9:1 7:1 5:1 4:1 2:1 0:1","5:1 7:1 4:1 2:1 0:4"],"lyrical":["7:4 9:2 7:2","4:3 5:1 7:4","12:2 11:2 9:3 7:1","2:2 4:2 5:2 7:2","9:4 7:3 5:1","4:2 7:4 5:2","r:2 4:2 5:4","5:3 4:1 2:2 0:2"],"folk":["0:2 1:1 5:1 7:4","5:2 7:2 8:3 7:1","12:2 8:2 7:4","r:2 1:2 5:2 1:2","7:1 8:1 7:2 5:2 1:2","5:4 1:2 0:2","8:2 7:1 5:1 1:2 5:2","7:2 5:2 1:2 0:2"],"free":["7:2 9:1 7:1 5:2 4:2","0:1 4:1 7:2 5:1 2:1 4:2","12:2 9:2 7:2 4:2","2:1 4:2 5:1 4:1 2:1 0:2","4:3 2:1 5:2 7:2","r:1 5:1 7:2 9:1 7:1 5:2","0:2 7:2 4:2 9:2","9:1 7:1 5:1 4:1 2:2 0:2","0:1 2:1 4:1 5:1 7:1 9:1 11:1 12:1","7:1 4:1 2:1 0:1 r:2 2:1 4:1","5:4 7:1 9:1 12:2","10:1 7:2 5:1 3:2 0:2"],"fanfare":["0:1 0:1 7:2 12:4","7:3 7:1 4:2 7:2","12:2 7:1 4:1 7:2 0:2","0:2 4:1 7:1 12:2 7:2","4:1.5 4:.5 7:2 12:4","7:2 r:2 7:2 4:2","12:1 12:1 7:2 4:2 7:2","4:2 7:2 0:4"],"ballad":["r:2 4:2 7:4","9:3 7:1 5:4","4:4 2:2 4:2","7:2 9:2 12:4","12:3 9:1 7:4","5:4 4:2 2:2","0:2 2:2 4:4","7:3 5:1 4:2 0:2"],"funk":["r:.5 0:.5 0:1 r:1 3:1 5:.5 7:.5 r:1 5:2","0:1 r:1 3:.5 5:.5 7:1 r:1 7:1 5:2","7:.5 7:.5 r:1 10:1 7:1 r:.5 5:.5 3:1 0:2","r:1 5:.5 6:.5 7:2 r:1 7:1 10:1 7:1","3:1 0:.5 3:.5 r:1 5:1 7:1 r:1 5:2","0:.5 r:.5 3:.5 5:.5 7:2 r:1 10:1 7:2","10:1 7:.5 5:.5 3:2 r:1 5:1 0:2","r:1 7:1 5:2 3:1 0:3"],"tango":["0:3 3:1 7:2 5:2","r:1 7:1 8:1 7:1 5:2 3:2","12:1 11:1 8:1 7:1 5:4","3:2 5:1 7:2 8:1 7:2","0:1 0:1 3:2 5:2 7:2","8:3 7:1 5:2 3:2","7:2 r:1 5:1 3:3 2:1","5:1 3:1 2:2 0:4"],"celtic":["0:1 2:1 4:1 7:1 4:1 2:1 0:2","7:1 7:1 9:1 7:1 4:1 2:1 4:2","12:1 9:1 7:1 9:1 7:1 4:1 2:2","4:1 7:1 9:1 12:1 9:1 7:1 4:2","2:1 4:1 2:1 0:1 2:1 4:1 7:2","9:1 7:1 4:2 2:1 4:1 7:2","7:1 9:1 12:2 9:1 7:1 4:2","4:1 2:1 0:2 0:4"],"modal":["0:4 6:2 7:2","11:2 9:1 7:1 6:4","r:2 2:1 4:1 6:2 9:2","12:4 11:2 6:2","4:1 6:1 7:2 11:2 9:2","2:2 6:2 4:2 0:2","7:3 6:1 4:2 2:2","6:2 4:2 2:2 0:2"]};
 const FORMS={
  aaba:{name:'AABA（主題・対比・回帰）',order:[0,0,1,0]},
@@ -160,72 +271,58 @@ function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random
  const def=STYLES[style]||STYLES.free;
  if(def.theme)return makeTheme(concert,trans,oct,kind,bars,rhythm,rng,octaves,style);
  const feel=resolvedRhythm(style,rhythm),bank=RHYTHMS[feel]||RHYTHMS.mix,{root,sig,notes:full}=makeScale(concert,trans,oct,kind,'up');
- const notes=full.filter(n=>n.midi<=root.midi+octaves*12),last=notes.length-1;
- const pick=a=>a[Math.min(a.length-1,Math.floor(rng()*a.length))];
- const formKey=FORMS[requestedForm]?requestedForm:pick(STYLE_FORMS[style]||Object.keys(FORMS)),form=FORMS[formKey];
- const raw=MELODY_BANK[style]||MELODY_BANK.free;
- const ids=raw.map((_,i)=>i);for(let i=ids.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]]}
- const sectionSize=bars/4;
- const sections=Array.from({length:4},(_,i)=>Array.from({length:sectionSize},(_,j)=>ids[(i*sectionSize+j)%ids.length]));
- const native=rhythm==='auto';
- const measures=[],targets=[],locations=[];
- let previousTarget=null;
+ const notes=full.filter(n=>n.midi<=root.midi+octaves*12),pick=a=>a[Math.min(a.length-1,Math.floor(rng()*a.length))];
+ const formKey=FORMS[requestedForm]?requestedForm:pick(STYLE_FORMS[style]||Object.keys(FORMS)),form=FORMS[formKey],raw=MELODY_BANK[style]||MELODY_BANK.free;
+ const models=raw.map(decodeMelody),size=bars/4,sections=new Map(),draft=[],native=rhythm==='auto';
+ let prev=null,used=new Set();
+ const register=(model,shift)=>model.map(n=>({...n,offset:n.offset===null?null:n.offset+shift}));
+ const bounds=model=>{const p=model.filter(n=>n.offset!==null).map(n=>n.offset);return {first:p[0],last:p.at(-1),low:Math.min(...p),high:Math.max(...p),count:p.length}};
+ // Select neighbouring motifs as a phrase. Penalize register discontinuity, prefer
+ // contour continuity, and avoid octave folding individual notes.
+ function selectModel(b,identity,sub){
+  const harm=harmonicPlan(kind,style,b,bars),candidates=[];
+  for(let id=0;id<models.length;id++)for(const shift of octaves===2?[0,12]:[0]){
+   const model=register(models[id],shift),v=bounds(model);if(v.low<0||v.high>octaves*12)continue;
+   let cost=(used.has(id)?3.2:0)+rng()*2.8;
+   if(prev!==null){const jump=Math.abs(v.first-prev);cost+=Math.max(0,jump-3)*1.1+(jump>7?4:0)}
+   if(!harm.first.includes(mod(v.first,12)))cost+=.45;
+   if(sub===size-1&&!harm.landing.includes(mod(v.last,12)))cost+=1.4;
+   if(octaves===2&&identity===1&&v.high<12)cost+=1.1;
+   if(b===bars-1)cost+=Math.max(0,Math.abs(v.last)-4)*.5;
+   candidates.push({model,id,cost});
+  }
+  candidates.sort((a,b)=>a.cost-b.cost);const selected=candidates[0];used.add(selected.id);return selected.model;
+ }
  for(let b=0;b<bars;b++){
-  const part=Math.floor(b/sectionSize),sub=b%sectionSize,identity=form.order[part],id=sections[identity][sub];
-  const model=decodeMelody(raw[id]),pitches=model.filter(n=>n.offset!==null).map(n=>n.offset);
+  const part=Math.floor(b/size),sub=b%size,identity=form.order[part],key=identity+'|'+sub,repeat=sections.has(key);
+  const model=repeat?sections.get(key):selectModel(b,identity,sub);if(!repeat)sections.set(key,model);
+  let phraseModel=model.map(n=>({...n}));
+  // Sequence by whole scale-degree movement rather than chromatic octave wrapping.
+  if(formKey==='sequence'&&part>0){
+   const p=phraseModel.filter(n=>n.offset!==null);
+   const shift=part%2?2:-2;
+   if(p.every(n=>n.offset+shift>=0&&n.offset+shift<=octaves*12))phraseModel=register(phraseModel,shift);
+  }
+  let slots=native?phraseModel.map(n=>({...n,rest:n.offset===null})):reshapeMotif(phraseModel,pick(b===bars-1?bank.cadence:sub===size-1?bank.answer:bank.motif),notes,root);
+  // Do not force the same midpoint rest or cadence on every genre. Add a small
+  // breathing space only at an actual section boundary, without deleting a long note.
+  if(sub===size-1&&b<bars-1&&slots.length>=5&&!slots.some(n=>n.rest)&&rng()<.45){
+   const tail=slots.at(-1);if(tail.units===2){tail.units=1;slots.push({rest:true,offset:null,units:1})}
+  }
   const final=b===bars-1;
-  let slots;
-  if(native)slots=model.map(n=>({units:n.units,rest:n.offset===null,offset:n.offset}));
-  else{
-   const lengths=pick(final?bank.cadence:sub===sectionSize-1?bank.answer:bank.motif),rs=rhythmSlots(lengths,false),count=rs.filter(n=>!n.rest).length;let j=0;
-   slots=rs.map(n=>n.rest?{...n,offset:null}:{...n,offset:pitches[Math.round(j++*(pitches.length-1)/Math.max(1,count-1))]});
+  if(final){
+   const tone=slots.filter(n=>!n.rest).at(-1),target=nearestOffset(notes,root,tone.offset);
+   // End at the closest tonic octave, and prepare it with a nearby scale degree.
+   const tonics=[0,12,...(octaves===2?[24]:[])],tonic=tonics.reduce((a,x)=>Math.abs(x-target)<Math.abs(a-target)?x:a,0);
+   tone.offset=tonic;
+   const sounding=slots.filter(n=>!n.rest),pen=sounding.at(-2);
+   if(pen&&Math.abs(pen.offset-tonic)>4){const near=notes.map(n=>n.midi-root.midi).filter(x=>Math.abs(x-tonic)<=3&&x!==tonic);if(near.length)pen.offset=near.reduce((a,x)=>Math.abs(x-pen.offset)<Math.abs(a-pen.offset)?x:a,near[0])}
   }
-  // Vary the register, motif contour and harmonic center as a whole section, not every note.
-  const repeated=form.order.slice(0,part).includes(identity);
-  const shift=octaves===2&&(part===1||part===2)&&!repeated?pick([0,5,7,12]):0;
-  const sequence=formKey==='sequence'?part*2:0;
-  const mirror=pattern==='mix'&&formKey==='abba'&&part===2;
-  const variation=repeated&&part!==3&&rng()<.45;
-  const sounding=slots.filter(n=>!n.rest);
-  if(final&&slots.at(-1).rest){slots[slots.length-1]={...slots.at(-1),rest:false,offset:0};}
-  let k=0;const bar=slots.map(slot=>{
-   if(slot.rest)return {rest:true,units:slot.units};
-   let offset=slot.offset;
-   if(mirror)offset=12-offset;
-   if(variation&&k===Math.floor(sounding.length/2))offset+=pick([-2,2,3]);
-   offset+=shift+sequence;
-   if(offset>octaves*12)offset-=12;
-   if(offset<0)offset+=12;
-   offset=Math.max(0,Math.min(octaves*12,offset));
-   const target=final&&slot===slots.at(-1)?0:offset;
-   k++;const n={units:slot.units,desired:target};targets.push(n);locations.push(n);previousTarget=target;return n;
-  });
-  measures.push(bar);
+  const voicedTargets=slots.map(n=>n.rest||n.offset===null?{rest:true,units:n.units}:{units:n.units,desired:n.offset});
+  prev=voicedTargets.filter(n=>!n.rest).at(-1).desired;draft.push(voicedTargets);
  }
- // Solve a single whole-phrase pitch path. Different starts and intermediate ends
- // are allowed. Only the final note must be tonic. Prefer the authored contour
- // strongly; step / leap choices are genuine constraints or preferences.
- let prev=notes.map((n,i)=>({cost:Math.abs(n.midi-root.midi-targets[0].desired)*2,path:[i]}));
- for(let j=1;j<targets.length;j++){
-  const target=targets[j].desired,final=j===targets.length-1,next=Array(notes.length).fill(null);
-  for(let i=0;i<=last;i++){
-   if(final&&i!==0)continue;
-   for(let k=0;k<=last;k++){const old=prev[k];if(!old)continue;const distance=Math.abs(notes[i].midi-notes[k].midi),steps=Math.abs(i-k);
-    if(pattern==='step'&&steps>1)continue;
-    if(pattern!=='step'&&distance>12)continue;
-    let cost=old.cost+Math.abs(notes[i].midi-root.midi-target)*(pattern==='leap'?1.1:2.5);
-    if(pattern==='leap')cost+=distance===0?3:distance<3?1.7:0;
-    else if(pattern==='mix')cost+=distance>7?1.2:0;
-    cost+=rng()*.12;
-    if(!next[i]||cost<next[i].cost)next[i]={cost,path:[...old.path,i]};
-   }
-  }
-  prev=next;
- }
- const solution=prev.filter(Boolean).sort((a,b)=>a.cost-b.cost)[0];
- if(!solution)throw Error('指定の音域と音の動きに合う旋律を作れません。');
- let j=0;const voiced=measures.map(bar=>bar.map(n=>n.rest?n:{...notes[solution.path[j++]],units:n.units}));
- return {root,sig,measures:applyTies(voiced,feel,pattern),style,feel,credit:'曲の構成：'+form.name+' ／ '+raw.length+'種類の旋律素材を組み合わせて生成',form:formKey};
+ const voiced=voicePhrase(draft,notes,root,kind,style,pattern,rng);
+ return {root,sig,measures:applyTies(voiced,feel,pattern),style,feel,credit:'曲の構成：'+form.name+' ／ フレーズの接続・跳躍後の動き・長い音・終止を考慮',form:formKey};
 }
 function planAccidentals(measure,sig){const state=new Map();return measure.map(n=>{if(n.rest)return n;if(n.tieIn)return {...n,mark:''};const before=state.has(n.d)?state.get(n.d):sig[n.letter];state.set(n.d,n.acc);return {...n,mark:before===n.acc?'':accText(n.acc)}})}
 
