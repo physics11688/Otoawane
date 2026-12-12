@@ -11,12 +11,21 @@ async function audio(recording=false){const capture=!!stream;setAudioSession(cap
 function volumes(){ $('metroDroneVol').value=$('droneVol').value;$('metroDroneVolText').textContent=$('droneVol').value+'%';for(const [id,bus] of [['metroVol',metroBus],['droneVol',droneBus]]){const n=+$ (id).value;$(id+'Text').textContent=n+'%';if(bus){bus.gain.cancelScheduledValues(ac.currentTime);bus.gain.setTargetAtTime(n/100,ac.currentTime,.015)}}}
 function bpmSet(n){$('bpm').value=clamp(Math.round(n),30,240);$('bpmText').textContent=$('bpm').value}function dots(){const e=$('dots');e.replaceChildren();for(let i=0;i<+$('beats').value;i++){const d=document.createElement('span');d.className='dot'+(i===0?' first':'');e.append(d)}}
 // Deterministic, peak-normalized synthetic percussion. No external sound files.
-const clickStyles={bright:['丸く短い木質の打音。拍の頭が分かりやすい。',.055],light:['基本拍と近い音域の、さらに短い木質音。',.041],electro:['角のない短い電子音。',.055],rim:['乾いた打音。高い成分を控えめに。',.048],cowbell:['低めの金属的な響き。',.067],wood:['木の共鳴を模した短い打音。',.057],clave:['軽い木質の響き。',.047],stick:['小さな木片を叩くような音。',.043],shaker:['柔らかい粒状音。',.052],bell:['小さなベルの余韻。',.085],soft:['低めで穏やかな電子音。',.058]};
+const clickStyles={bright:['丸く短い木質の打音。拍の頭が分かりやすい。',.055],light:['基本拍と近い音域の、さらに短い木質音。',.041],electro:['丸い正弦波の電子ビープ。',.048],digital:['昔ながらの電子メトロノーム風の明瞭な電子音。',.043],lowbeep:['低めのポッという電子音。',.045],doubletone:['二つの周波数を重ねた電子チャイム風の音。',.058],rim:['乾いた打音。高い成分を控えめに。',.048],cowbell:['低めの金属的な響き。',.067],wood:['木の共鳴を模した短い打音。',.057],clave:['軽い木質の響き。',.047],stick:['小さな木片を叩くような音。',.043],shaker:['柔らかい粒状音。',.052],bell:['小さなベルの余韻。',.085],soft:['低めで穏やかな電子音。',.058]};
 const clickCache=new Map();
 // Gentle peak protection, transparent below 0.82 full scale.
 function outputLimitCurve(){const curve=new Float32Array(4097);for(let i=0;i<curve.length;i++){const x=2*i/(curve.length-1)-1;const a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.95?a:.95+.049*Math.tanh((a-.95)/.049))}return curve}
 // Damped resonant modes excited by a short smooth impact; filtered noise is deliberately limited.
+// Distinct electronic click voices with band-limited partials and short tapered envelopes.
+function electronicClick(kind,role,sr){
+ const voices={electro:{hz:[1100],amp:[1],decay:.025},digital:{hz:[1250,2500],amp:[1,.10],decay:.018},lowbeep:{hz:[640],amp:[1],decay:.022},doubletone:{hz:[880,1320],amp:[1,.52],decay:.029}};
+ const voice=voices[kind];if(!voice)return null;
+ const duration=clickStyles[kind][1],out=new Float32Array(Math.ceil(sr*duration)),attack=.0025,release=.009;let peak=0;
+ for(let i=0;i<out.length;i++){const t=i/sr;let v=0;for(let j=0;j<voice.hz.length;j++)v+=voice.amp[j]*Math.sin(2*Math.PI*voice.hz[j]*t);const env=Math.sin(Math.PI/2*Math.min(1,t/attack))**2*Math.exp(-t/voice.decay)*Math.sin(Math.PI/2*Math.max(0,Math.min(1,(duration-t)/release)))**2;out[i]=v*env;peak=Math.max(peak,Math.abs(out[i]))}
+ const level=role===0?.82:.96;for(let i=0;i<out.length;i++)out[i]*=level/Math.max(peak,1e-6);return out;
+}
 function synthClick(kind,role,sr){
+ const electronic=electronicClick(kind,role,sr);if(electronic)return electronic;
  // Short resonant impact, linear synthesis without saturation or a sustained plateau.
  const profiles={bright:[[900,1,15],[1350,.055,9]],light:[[900,1,9.5],[1350,.19,6],[1800,.025,4]],electro:[[760,1,16],[1520,.045,8]],rim:[[680,.65,10],[1060,1,8],[1550,.10,5]],cowbell:[[650,1,19],[980,.39,13],[1370,.07,8]],wood:[[780,1,16],[1190,.23,10],[1650,.055,6]],clave:[[990,1,11],[1480,.13,7]],stick:[[830,1,9],[1270,.17,6]],shaker:[[960,.035,8]],bell:[[720,1,25],[1320,.23,16],[1740,.06,10]],soft:[[620,1,17],[1240,.06,9]]};
  const length=clickStyles[kind][1],out=new Float32Array(Math.ceil(sr*length));let seed=123456789,lo=0,hi=0,noise=0,max=0;
