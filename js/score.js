@@ -381,100 +381,58 @@ function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random
  return {root,sig,measures:enrichChromatic(applyTies(voiced,feel,pattern),root,sig,kind,style,pattern,rhythm,chromaticMode,rng,octaves),style,feel,credit:'曲の構成：'+form.name+' ／ フレーズの接続・跳躍後の動き・長い音・終止を考慮',form:formKey};
 }
 
-let learnedCorpus=null,corpusLoading=null;
-function learnedWeighted(rows,rng){
- let sum=rows.reduce((v,r)=>v+r.weight,0),at=rng()*sum;
- for(const r of rows){at-=r.weight;if(at<=0)return r}return rows.at(-1);
-}
-function learnedModelExercise(data,group,concert,trans,oct,kind,bars,octaves,pattern,rng=Math.random){
- const model=data.groups[group];if(!model||model.pieces<10)throw Error('このジャンルの学習データはまだありません。');
- const root=rootFor(concert,trans,oct,kind),sig=signature(root,kind),mode=MINORS.has(kind)?'minor':'major';
- const allowed=new Set([3,4,6,9,12,18,24]),limit=12*octaves;
- let prev='^',prev2='^',previousPitch=null,previousMask=0,pending=false,previousNote=null;
- const measures=[],toneCounts={};let fallback=0;
- function contexts(at,last){
-  const t=model.tables,keys=[mode+'|'+at+'|'+prev2+'|'+prev,mode+'|'+at+'|'+prev,mode+'|'+at,mode+'|'+at+'|end'+(last?1:0)];
-  const weights=[4,2,0.55,last?2.5:.15],combined=new Map();
-  keys.forEach((k,i)=>{const list=t[k]||[],total=list.reduce((n,r)=>n+r[1],0);for(const [token,count] of list)combined.set(token,(combined.get(token)||0)+weights[i]*count/Math.max(1,total))});
-  return combined;
- }
- function harmony(at){
-  const list=model.harmony[mode+'|'+Math.floor(at/12)+'|'+previousMask]||model.harmony[mode+'|'+Math.floor(at/12)]||[];
-  if(!list.length)return 0;return +learnedWeighted(list.map(([token,count])=>({token,weight:count})),rng).token;
- }
- function pitch(pc,interval){
-  let xs=[];for(let x=pc;x<=limit;x+=12)xs.push(root.midi+x);
-  if(previousPitch===null)return xs.reduce((a,b)=>Math.abs(b-root.midi-limit*.4)<Math.abs(a-root.midi-limit*.4)?b:a);
-  return xs.reduce((a,b)=>Math.abs(b-previousPitch-interval)<Math.abs(a-previousPitch-interval)?b:a);
- }
- function spellLearned(m,interval){
-  const base=makeScale(concert,trans,oct,kind,'up').notes.find(n=>n.midi===m);
-  if(base)return base;
-  // Choose a written accidental relative to the key, preserving the actual pitch.
-  const candidates=[];for(let d=root.d-2;d<=root.d+7*octaves+2;d++)try{const n=spelled(m,d);candidates.push(n)}catch{}
-  candidates.sort((a,b)=>(Math.abs(a.acc)+.3*Math.abs(a.acc-sig[a.letter])+(interval>0&&a.acc<0||interval<0&&a.acc>0?.25:0))-(Math.abs(b.acc)+.3*Math.abs(b.acc-sig[b.letter])+(interval>0&&b.acc<0||interval<0&&b.acc>0?.25:0)));
-  return candidates[0];
- }
- for(let b=0;b<bars;b++){
-  let at=0,bar=[];const last=b===bars-1;
-  while(at<48){
-   const rem=48-at,mask=harmony(at),choices=[];
-   for(const [token,prob] of contexts(at,last)){
-    const [pc0,d0,tie0,di0]=token.split(':'),d=+d0,tie=+tie0,di=+di0,rest=pc0==='r',pc=+pc0;
-    if(!allowed.has(d)||d>rem||!Number.isFinite(di)||rest&&pending)continue;
-    const tripletPosition=at%3!==0;
-    if(tripletPosition&&d!==4||d===4&&at%12!==0&&at%12!==4&&at%12!==8)continue;
-    if(d!==4&&at%3!==0)continue;
-    if(d===4&&rem<12-at%12)continue;
-    if(!!(tie&1)!==pending||last&&at+d===48&&(tie&2))continue;
-    if(rest){if(last&&at+d===48)continue;choices.push({token,d,tie,rest,weight:prob*.85});continue}
-    if(pc<0||pc>11)continue;
-    const m=pending?previousPitch:pitch(pc,di);
-    if(pending&&mod(m-root.midi,12)!==pc)continue;
-    if(previousPitch!==null&&!pending&&(Math.abs(m-previousPitch)>12||pattern==='step'&&Math.abs(m-previousPitch)>2))continue;
-    if(last&&at+d===48&&pc!==0)continue;
-    const err=previousPitch===null?0:Math.abs(m-previousPitch-di);
-    let weight=prob*Math.exp(-err*.35);
-    if(mask&&at%12===0&&mask&(1<<pc))weight*=1.35;
-    if(pattern==='leap'&&previousPitch!==null&&Math.abs(m-previousPitch)>=3)weight*=1.4;
-    if(last&&rem<=12&&pc===0)weight*=2.4;
-    choices.push({token,d,tie,m,di,rest:false,weight});
-   }
-   let pick=choices.length?learnedWeighted(choices,rng):null;
-   if(!pick){
-    // Explicitly counted repair when no observed transition fits meter/range.
-    // Finish triplet groups or fill with an available legal duration.
-    fallback++;
-    const d=at%3!==0?4:[24,18,12,9,6,3].find(v=>v<=rem)||4;
-    let m=previousPitch??root.midi;
-    if(last&&d===rem&&!pending){m=[root.midi,root.midi+12,...(octaves===2?[root.midi+24]:[])].reduce((a,z)=>Math.abs(z-m)<Math.abs(a-m)?z:a)}
-    pick={token:mod(m-root.midi,12)+':'+d+':'+(pending?1:0)+':0',d,tie:pending?1:0,m,di:0,rest:false};
-   }
-   const {d,tie,m,rest,di,token}=pick;
-   let n;
-   if(rest)n={rest:true,units:d/6};
-   else{
-    n={...(pending&&previousNote?previousNote:spellLearned(m,di)),units:d/6,tieIn:!!(tie&1),tieOut:!!(tie&2)};
-    previousPitch=m;previousNote=n;toneCounts[mod(m-root.midi,12)]=(toneCounts[mod(m-root.midi,12)]||0)+1;
-   }
-   pending=!!(tie&2);prev2=prev;prev=token.split(':').slice(0,3).join(':');previousMask=mask;
-   bar.push(n);at+=d;
-  }
-  measures.push(bar);
- }
- return {root,sig,measures,style:'corpus',feel:'learned',credit:'実曲統計モデル：'+model.pieces+'曲・'+model.bars+'小節・'+model.events+'イベントから学習 ／ 制約による補完 '+fallback+'箇所',fallback};
-}
-async function loadLearnedCorpus(){
- if(learnedCorpus)return learnedCorpus;
- if(!corpusLoading)corpusLoading=fetch('assets/score-model/model.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('学習済みモデルがまだ公開されていません。');return r.json()}).then(m=>{
- if(m.schema!==1||!m.groups||!Object.values(m.groups).some(g=>g.pieces>=10))throw Error('学習済みデータがありません。');
- learnedCorpus=m;const names={song:'歌曲・ロマン派',classical:'クラシック・弦楽四重奏',early:'初期ポピュラー・ラグタイム系'};
- $s('scoreCorpusGroup').innerHTML=Object.entries(m.groups).map(([k,g])=>'<option value="'+esc(k)+'">'+esc(names[k]||k)+'（'+g.pieces+'曲）</option>').join('');
- $s('scoreCorpusStatus').textContent='学習済み：'+Object.values(m.groups).reduce((n,g)=>n+g.pieces,0)+'曲。出典と実数を表示しています。';return m;
- }).catch(e=>{corpusLoading=null;$s('scoreCorpusStatus').textContent=e.message;throw e});
- return corpusLoading;
-}
 
+let excerptLibrary=null,excerptLoading=null,selectedExcerpt=null,lastExcerptFilter='',seenExcerpts=new Set();
+const GROUP_NAMES={song:'歌曲・ロマン派',classical:'クラシック・弦楽四重奏',early:'初期ポピュラー・ラグタイム'};
+function transposeExcerpt(entry,from,bars,concert,trans,oct,octaves){
+ const rows=entry.bars.slice(from,from+bars),flat=rows.flat(),pitches=flat.filter(n=>n[0]!==null);
+ if(rows.length!==bars||!pitches.length)return null;
+ const kind=entry.mode==='minor'?'naturalMinor':'major',root=rootFor(concert,trans,oct,kind),sig=signature(root,kind);
+ const letter=mod(4*entry.key+(entry.mode==='minor'?5:0),7),sourceAcc=mod(entry.tonic-NAT[letter]+6,12)-6,sourceMidi=NAT[letter]+sourceAcc;
+ const semitoneBase=root.midi-sourceMidi,degreeBase=root.d-(-7+letter);
+ const min=Math.min(...pitches.map(n=>n[0])),max=Math.max(...pitches.map(n=>n[0]));
+ const shifts=[];for(let k=-10;k<=3;k++){const delta=semitoneBase+12*k,diatonic=degreeBase+7*k;if(min+delta>=root.midi&&max+delta<=root.midi+12*octaves)shifts.push({delta,diatonic})}
+ if(!shifts.length)return null;
+ const shift=shifts.sort((a,b)=>Math.abs((min+max)/2+a.delta-root.midi-6*octaves)-Math.abs((min+max)/2+b.delta-root.midi-6*octaves))[0];
+ let pos=0,measures;
+ try{measures=rows.map(row=>row.map(([m,d,ticks,flags])=>{const index=pos++,units=ticks/6;if(m===null)return {rest:true,units};return {...spelled(m+shift.delta,d+shift.diatonic),units,tieIn:!!(flags&1)&&index>0,tieOut:!!(flags&2)&&index<flat.length-1}}))}catch{return null}
+ const all=measures.flat();for(let i=0;i<all.length;i++){const n=all[i];if(n.tieIn&&(!all[i-1]?.tieOut||all[i-1].midi!==n.midi))return null;if(n.tieOut&&(!all[i+1]?.tieIn||all[i+1].midi!==n.midi))return null}
+ return {root,sig,kind,measures,meter:entry.meter,feel:'original',credit:entry.composer+' ／ '+entry.title+' ／ 原譜の通し小節 '+(entry.start+from)+'–'+(entry.start+from+bars-1)+' ／ '+(entry.modeKnown?'原調の長短を保持':'調号基準で移調（長短未指定）'),entry,from};
+}
+function selectRealExcerpt(data,group,meter,bars,concert,trans,oct,octaves,pattern,rng=Math.random,previous=null){
+ const options=[];
+ for(const entry of data.entries){
+  if(group!=='all'&&entry.group!==group||meter!=='all'&&entry.meter.join('/')!==meter)continue;
+  for(let from=0;from<=entry.bars.length-bars;from++){
+   const flat=entry.bars.slice(from,from+bars).flat(),notes=flat.filter(n=>n[0]!==null);
+   if(notes.length<4||Math.max(...notes.map(n=>n[0]))-Math.min(...notes.map(n=>n[0]))>12*octaves||(flat[0][3]&1)||(flat.at(-1)[3]&2))continue;
+   const attacks=notes.filter(n=>!(n[3]&1)),steps=attacks.slice(1).map((n,i)=>Math.abs(n[0]-attacks[i][0]));
+   if(pattern==='step'&&steps.some(x=>x>2)||pattern==='leap'&&!steps.some(x=>x>=5))continue;
+   const id=entry.id+':'+from,value=transposeExcerpt(entry,from,bars,concert,trans,oct,octaves);
+   if(value)options.push({id,value,quality:(flat.at(-1)[0]===null?2:flat.at(-1)[2]>=12?1:0)+(from===0?1:0)});
+  }
+ }
+ if(!options.length)throw Error('条件に合う原曲フレーズがありません。小節数・音域・音の動きを変えてください。');
+ if(previous){const match=options.find(x=>x.id===previous);if(match)return {...match.value,id:match.id}}
+ let pool=options.filter(x=>!seenExcerpts.has(x.id));if(!pool.length){seenExcerpts.clear();pool=options}
+ const weights=pool.map(x=>1+x.quality*.6);let at=rng()*weights.reduce((a,b)=>a+b,0),chosen=pool.at(-1);
+ for(let i=0;i<pool.length;i++){at-=weights[i];if(at<=0){chosen=pool[i];break}}
+ seenExcerpts.add(chosen.id);return {...chosen.value,id:chosen.id};
+}
+async function loadExcerptLibrary(){
+ if(excerptLibrary)return excerptLibrary;
+ if(!excerptLoading)excerptLoading=Promise.all(['seed.json','library.json'].map(name=>fetch('assets/score-library/'+name,{cache:'no-cache'}).then(r=>r.ok?r.json():null).catch(()=>null))).then(models=>{
+  const entries=new Map();
+  for(const model of models)if(model?.schema===2&&Array.isArray(model.entries))for(const e of model.entries){if(e.id&&e.title&&e.source&&e.bars?.length>=4&&Array.isArray(e.meter))entries.set(e.id,e)}
+  if(!entries.size)throw Error('実曲データを取得できません。');
+  excerptLibrary={entries:[...entries.values()]};
+  const groups=[...new Set(excerptLibrary.entries.map(e=>e.group))];
+  $s('scoreCorpusGroup').innerHTML='<option value="all">すべてのジャンル</option>'+groups.map(k=>'<option value="'+esc(k)+'">'+esc(GROUP_NAMES[k]||k)+'</option>').join('');
+  const works=new Set(excerptLibrary.entries.map(e=>e.source)).size,bars=excerptLibrary.entries.reduce((n,e)=>n+e.bars.length,0);
+  $s('scoreCorpusStatus').textContent='収録済み：'+works+'曲・'+bars+'小節（原曲データ）';return excerptLibrary;
+ }).catch(e=>{excerptLoading=null;$s('scoreCorpusStatus').textContent=e.message;throw e});
+ return excerptLoading;
+}
 function planAccidentals(measure,sig){const state=new Map();return measure.map(n=>{if(n.rest)return n;if(n.tieIn)return {...n,mark:''};const before=state.has(n.d)?state.get(n.d):sig[n.letter];state.set(n.d,n.acc);return {...n,mark:before===n.acc?'':accText(n.acc)}})}
 
 
@@ -487,29 +445,36 @@ function textAt(x,y,value,size=18,extra=''){return '<text x="'+x+'" y="'+y+'" fo
 function settings(){return {concert:+$s('scoreKey').value,trans:$s('scoreTrans').value,oct:+$s('scoreOct').value,kind:$s('scoreScale').value,clef:$s('scoreClef').value}}
 function rebuild(){
  stopScore();const mode=$s('scoreMode').value,corpus=mode==='corpus',practice=mode!=='scale',style=$s('scoreStyle').value||'free',theme=practice&&!corpus&&STYLES[style]?.theme;
- $s('scoreScale').disabled=!!theme;$s('scorePattern').disabled=!!theme;$s('scoreForm').disabled=!!theme||corpus;
+ $s('scoreScale').disabled=!!theme||corpus;$s('scorePattern').disabled=!!theme;$s('scoreForm').disabled=!!theme||corpus;
  $s('scoreStyle').disabled=corpus;$s('scoreRhythm').disabled=corpus;$s('scoreChromatic').disabled=corpus;
  $s('scoreCorpusControls').hidden=!corpus;$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
  if(theme)$s('scoreScale').value=STYLES[style].scale;
- if(corpus&&!['major','naturalMinor'].includes($s('scoreScale').value))$s('scoreScale').value='major';
+ 
  const v=settings();$s('scoreStatus').textContent='';
- if(corpus&&!learnedCorpus){
-  current=null;$s('scorePaper').innerHTML='';$s('scoreCaption').textContent='実曲学習モデル';$s('scoreNotes').textContent='';$s('scoreFormula').textContent='';
-  $s('scoreCorpusStatus').textContent='学習済みモデルを確認中…';
-  loadLearnedCorpus().then(()=>{if($s('scoreMode').value==='corpus')rebuild()}).catch(()=>{if($s('scoreMode').value==='corpus')$s('scoreStatus').textContent='公開済みモデルがありません。従来の生成とは区別しています。'});return;
+ $s('scoreGenerate').textContent=corpus?'別の原曲フレーズを選ぶ':'新しい練習譜を生成';$s('scoreSourceLink').hidden=true;
+ if(corpus&&!excerptLibrary){
+  current=null;$s('scorePaper').innerHTML='';$s('scoreCaption').textContent='実曲フレーズ集';$s('scoreNotes').textContent='';$s('scoreFormula').textContent='';
+  $s('scoreCorpusStatus').textContent='原曲データを確認中…';
+  loadExcerptLibrary().then(()=>{if($s('scoreMode').value==='corpus')rebuild()}).catch(()=>{if($s('scoreMode').value==='corpus')$s('scoreStatus').textContent='原曲データが取得できません。生成曲で代替はしません。'});return;
  }
  let result;
  try{
- result=corpus?learnedModelExercise(learnedCorpus,$s('scoreCorpusGroup').value,v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,+$s('scoreRange').value,$s('scorePattern').value):practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style,$s('scoreForm').value,$s('scoreChromatic').value||'auto'):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
+ if(corpus){
+  const group=$s('scoreCorpusGroup').value,meter=$s('scoreCorpusMeter').value||'all',bars=+$s('scoreBars').value,range=+$s('scoreRange').value,pattern=$s('scorePattern').value,filter=[group,meter,bars,range,pattern].join('|');
+  if(filter!==lastExcerptFilter){selectedExcerpt=null;lastExcerptFilter=filter;}
+  result=selectRealExcerpt(excerptLibrary,group,meter,bars,v.concert,v.trans,v.oct,range,pattern,Math.random,selectedExcerpt);
+  selectedExcerpt=result.id;$s('scoreScale').value=result.kind;v.kind=result.kind;
+  const link=$s('scoreSourceLink');link.href=result.entry.source;link.textContent='原曲・出典を開く（'+result.entry.license+'）';link.hidden=false;
+ }else result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style,$s('scoreForm').value,$s('scoreChromatic').value||'auto'):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
  }catch(e){current=null;$s('scorePaper').innerHTML='';$s('scoreStatus').textContent=e.message;return}
- current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(corpus?'実曲学習':practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
+ current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(corpus?'原曲抜粋 '+result.meter.join('/'):practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
  const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];
  $s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';
  $s('scoreNotes').textContent=practice?(result.credit||'生成練習譜')+(result.feel==='swing'?' ／ 8分音符はスウィングで再生。':'')+(GROOVES.has(result.feel)?' ／ タイ '+result.measures.flat().filter(n=>n.tieOut).length+' 箇所（タイは再発音しません）。':''):result.notes.map(n=>n.name).join(' – ');
  renderScore();
 }
 function renderScore(){
- if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,dense=measures.some(b=>b.length>10),per=host.clientWidth>=530&&!dense?2:1,W=per===2?760:dense?600:400,step=5.3;host.classList.toggle('score-dense',dense);
+ if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,meter=current.meter||[4,4],barUnits=8*meter[0]/meter[1],bottom=clef==='treble'?4*7+2:2*7+4,dense=measures.some(b=>b.length>10),per=host.clientWidth>=530&&!dense?2:1,W=per===2?760:dense?600:400,step=5.3;host.classList.toggle('score-dense',dense);
  let serial=0,markup='';
  const sharpOrder=[3,0,4,1,5,2,6],flatOrder=[6,2,5,1,4,0,3],sharpPositions=clef==='treble'?[8,5,9,6,3,7,4]:[6,3,7,4,1,5,2],flatPositions=clef==='treble'?[4,7,3,6,2,5,1]:[2,5,1,4,0,3,6];
  const signatureItems=(sig.some(x=>x>0)?sharpOrder:flatOrder).map((l,i)=>({a:sig[l],pos:(sig[l]>0?sharpPositions:flatPositions)[i]})).filter(x=>x.a);
@@ -517,16 +482,16 @@ function renderScore(){
  let m='';for(let p=0;p<=8;p+=2)m+=line(8,y(p),W-8,y(p),.8);
  m+=clefMarkup(clef,12,y(clef==='treble'?2:6),step).replaceAll('#ecd79e','currentColor');
  let sx=42;for(const item of signatureItems){m+=textAt(sx,y(item.pos)+5,accText(item.a),18,'text-anchor="middle"');sx+=12}
- if(r===0){m+=textAt(sx+5,y(6)+5,'4',15,'font-weight="bold" text-anchor="middle"');m+=textAt(sx+5,y(2)+5,'4',15,'font-weight="bold" text-anchor="middle"');sx+=18}
+ if(r===0){m+=textAt(sx+5,y(6)+5,String(meter[0]),15,'font-weight="bold" text-anchor="middle"');m+=textAt(sx+5,y(2)+5,String(meter[1]),15,'font-weight="bold" text-anchor="middle"');sx+=18}
  const barWidth=(W-sx-14)/bars.length,systemEvents=[];
- bars.forEach((bar,j)=>{let u=0;const left=sx+j*barWidth,slot=(barWidth-18)/8;
+ bars.forEach((bar,j)=>{let u=0;const left=sx+j*barWidth,slot=(barWidth-18)/barUnits;
  const events=bar.map(n=>{const x=left+12+(u+n.units/2)*slot,o={...n,x,p:n.rest?4:n.d-bottom,start:u,index:serial++};u+=n.units;return o});
  systemEvents.push(...events);
  const beamPairs=new Map(),isShort=n=>n.units<2-1e-6,levels=n=>n.units<=.5+1e-6?2:1;
- const tick=n=>scoreTicks(n.start),duration=n=>scoreTicks(n.units),beat=n=>Math.floor(tick(n)/12);
+ const tick=n=>scoreTicks(n.start),duration=n=>scoreTicks(n.units),beatTicks=meter[1]===8&&meter[0]%3===0?18:48/meter[1],beat=n=>Math.floor(tick(n)/beatTicks);
  for(let i=0;i<events.length;){
-  const n=events[i];if(n.rest||!isShort(n)||tick(n)+duration(n)>(beat(n)+1)*12){i++;continue}
-  let j=i+1;while(j<events.length&&!events[j].rest&&isShort(events[j])&&beat(events[j])===beat(n)&&tick(events[j])+duration(events[j])<=(beat(n)+1)*12)j++;
+  const n=events[i];if(n.rest||!isShort(n)||tick(n)+duration(n)>(beat(n)+1)*beatTicks){i++;continue}
+  let j=i+1;while(j<events.length&&!events[j].rest&&isShort(events[j])&&beat(events[j])===beat(n)&&tick(events[j])+duration(events[j])<=(beat(n)+1)*beatTicks)j++;
   if(j-i>=2){const group=events.slice(i,j),up=group.reduce((sum,q)=>sum+q.p,0)/group.length<4,by=up?Math.min(...group.map(q=>y(q.p)))-step*6.2:Math.max(...group.map(q=>y(q.p)))+step*6.2;
    for(let k=i;k<j;k++)beamPairs.set(k,{up,by,other:k===i?events[j-1]:null,second:levels(events[k])===2?(k+1<j&&levels(events[k+1])===2?events[k+1]:k>i&&levels(events[k-1])===2?null:'hook'):null,hookLeft:k===j-1});
   }i=j;
@@ -538,19 +503,19 @@ function renderScore(){
  }}
  events.forEach((n,i)=>{const yy=y(n.p),x=n.x,beam=beamPairs.get(i);m+='<g data-score-event="'+n.index+'"'+(isTonic(n,current.root)?' class="score-tonic" aria-label="主音"':'')+'>';
  if(n.rest){
-  if(n.units>=4){m+=el('rect',{x:x-6,y:y(4)-4,width:12,height:4,fill:'currentColor'})}
+  if(n.units>=4){m+=el('rect',{x:x-6,y:n.units===8?y(6):y(4)-4,width:12,height:4,fill:'currentColor'})}
   else if(n.units>=2){m+='<path d="M'+x+' '+(yy-13)+' l4 6 -7 7 5 5 q-8 -2 -2 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}
   else{m+='<path d="M'+(x-3)+' '+(yy-5)+' q7 4 8 -3 l-5 15" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="'+(x-2)+'" cy="'+(yy-5)+'" r="2" fill="currentColor"/>';if(n.units<=.5+1e-6)m+=el('circle',{cx:x-1,cy:yy+1,r:2,fill:'currentColor'})}
-  if(n.units===3||n.units===1.5)m+=el('circle',{cx:x+10,cy:yy-2,r:1.5,fill:'currentColor'});
+  if(n.units===6||n.units===3||n.units===1.5)m+=el('circle',{cx:x+10,cy:yy-2,r:1.5,fill:'currentColor'});
  }
  else{for(let p=-2;p>=n.p;p-=2)m+=line(x-9,y(p),x+9,y(p),1);for(let p=10;p<=n.p;p+=2)m+=line(x-9,y(p),x+9,y(p),1);
  if(n.mark)m+=textAt(x-8,yy+5,n.mark,16,'text-anchor="end"');
- m+=el('ellipse',{cx:x,cy:yy,rx:6.2,ry:4.1,transform:'rotate(-20 '+x+' '+yy+')',fill:n.units===4?'none':'currentColor',stroke:'currentColor','stroke-width':n.units===4?1.5:.4,class:'score-notehead'});
- const up=beam?beam.up:n.p<4,stemX=x+(up?5.5:-5.5),end=beam?beam.by:yy+(up?-1:1)*step*6.4;m+=line(stemX,yy,stemX,end,1.4);
+ m+=el('ellipse',{cx:x,cy:yy,rx:6.2,ry:4.1,transform:'rotate(-20 '+x+' '+yy+')',fill:n.units>=4?'none':'currentColor',stroke:'currentColor','stroke-width':n.units>=4?1.5:.4,class:'score-notehead'});
+ const up=beam?beam.up:n.p<4,stemX=x+(up?5.5:-5.5),end=beam?beam.by:yy+(up?-1:1)*step*6.4;if(n.units!==8)m+=line(stemX,yy,stemX,end,1.4);
  if(beam?.other){const otherX=beam.other.x+(up?5.5:-5.5);m+=line(stemX,end,otherX,end,4)}
  if(beam?.second){const yy2=end+(up?1:-1)*6,otherX=beam.second==='hook'?stemX+(beam.hookLeft?-8:8):beam.second.x+(up?5.5:-5.5);m+=line(stemX,yy2,otherX,yy2,3.3)}
  if(isShort(n)&&!beam){const sign=up?1:-1;for(let k=0;k<levels(n);k++)m+='<path d="M'+stemX+' '+(end+sign*k*6)+' q10 '+(sign*5)+' 8 '+(sign*15)+' q-1 '+(sign*3)+' -3 '+(sign*5)+'" stroke="currentColor" stroke-width="2.2" fill="none"/>'}
- if(n.units===3||n.units===1.5)m+=el('circle',{cx:x+10,cy:yy+(n.p%2===0?-step:0),r:1.5,fill:'currentColor'});
+ if(n.units===6||n.units===3||n.units===1.5)m+=el('circle',{cx:x+10,cy:yy+(n.p%2===0?-step:0),r:1.5,fill:'currentColor'});
  }m+='</g>'});
  const bx=left+barWidth;const last=r+j===measures.length-1;m+=line(bx,y(0),bx,y(8),last?2.8:1);if(last)m+=line(bx-4,y(0),bx-4,y(8),1);
  });
@@ -570,12 +535,12 @@ async function playScore(){
 }
 $s('scoreKey').innerHTML=KEYS.map((n,i)=>'<option value="'+i+'">'+label(n)+'</option>').join('');
 $s('scoreScale').innerHTML=Object.entries(SCALES).map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('');
-for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange','scoreForm','scoreChromatic','scoreCorpusGroup'])$s(id).addEventListener('change',rebuild);
+for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange','scoreForm','scoreChromatic','scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',rebuild);
 $s('scoreForm').innerHTML='<option value="auto">おまかせ（毎回変化）</option>'+Object.entries(FORMS).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('');
 $s('scoreStyle').innerHTML='<optgroup label="オリジナルの様式">'+Object.entries(STYLES).filter(([k,v])=>!v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup><optgroup label="名曲のモチーフ・変奏">'+Object.entries(STYLES).filter(([k,v])=>v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup>';
 $s('scoreStyle').addEventListener('change',()=>{const style=STYLES[$s('scoreStyle').value];if(style.scale)$s('scoreScale').value=style.scale;rebuild()});
 $s('scoreClef').addEventListener('change',()=>{$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
-$s('scoreGenerate').onclick=rebuild;$s('scorePlay').onclick=playScore;$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{stopScore();window.print()};
+$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scorePlay').onclick=playScore;$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{stopScore();window.print()};
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current)rebuild();else renderScore()}else stopScore()}));
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(activeTab==='score'){stopScore();renderScore()}},120)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScore()});window.addEventListener('pagehide',stopScore);
