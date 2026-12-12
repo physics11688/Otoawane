@@ -38,7 +38,16 @@ function synthClick(kind,role,sr){
 // Prepare buffers before scheduling the first beat, not inside its playback deadline.
 // Offline envelope gain, not sample clipping: adjacent block peaks bound every gain segment.
 function boostClick(data,role,sr){const out=new Float32Array(data.length),block=Math.max(1,Math.round(sr*.002)),n=Math.ceil(data.length/block),peaks=new Float32Array(n),gains=new Float32Array(n+1),limit=role===0?.82:.96,drive=3.2;for(let i=0;i<data.length;i++){const k=Math.floor(i/block);peaks[k]=Math.max(peaks[k],Math.abs(data[i]))}for(let k=0;k<=n;k++){const peak=Math.max(peaks[k-1]||0,peaks[k]||0);gains[k]=drive/Math.pow(1+Math.pow(drive*peak/limit,6),1/6)}for(let i=0;i<data.length;i++){const k=Math.floor(i/block),f=(i%block)/block;const w=.5-.5*Math.cos(Math.PI*f);out[i]=data[i]*(gains[k]*(1-w)+gains[k+1]*w)}return out}
-function clickBuffer(kind,role,strong=$('clickBoost').checked){const key=kind+'|'+role+'|'+ac.sampleRate+'|'+strong;let buffer=clickCache.get(key);if(!buffer){let data=synthClick(kind,role,ac.sampleRate);if(strong)data=boostClick(data,role,ac.sampleRate);buffer=ac.createBuffer(1,data.length,ac.sampleRate);buffer.getChannelData(0).set(data);clickCache.set(key,buffer)}return buffer}
+// Shape only the main beat, after loudness processing, so boost cannot restore its tail.
+function shortenMainClick(data,kind,sr){
+ const electronic=['electro','digital','lowbeep','doubletone','soft'].includes(kind);
+ const duration=electronic?.018:.024,decay=electronic?.0045:.006;
+ const n=Math.min(data.length,Math.ceil(sr*duration)),out=new Float32Array(n);
+ let peak=0,target=0;for(const v of data)target=Math.max(target,Math.abs(v));
+ for(let i=0;i<n;i++){const t=i/sr,remaining=(n-1-i)/sr;const env=Math.exp(-Math.max(0,t-.003)/decay)*Math.sin(Math.PI/2*Math.min(1,remaining/.004))**2;out[i]=data[i]*env;peak=Math.max(peak,Math.abs(out[i]))}
+ if(peak>0){const gain=Math.min(.96,target)/peak;for(let i=0;i<n;i++)out[i]*=gain}return out;
+}
+function clickBuffer(kind,role,strong=$('clickBoost').checked){const key=kind+'|'+role+'|'+ac.sampleRate+'|'+strong;let buffer=clickCache.get(key);if(!buffer){let data=synthClick(kind,role,ac.sampleRate);if(strong)data=boostClick(data,role,ac.sampleRate);if(role===1)data=shortenMainClick(data,kind,ac.sampleRate);buffer=ac.createBuffer(1,data.length,ac.sampleRate);buffer.getChannelData(0).set(data);clickCache.set(key,buffer)}return buffer}
 function readGrid(){return {sub:+$('sub').value,beats:+$('beats').value,main:$('clickTone').value,weak:$('subTone').value,accent:$('accent').checked,strong:$('clickBoost').checked}}
 function gridKey(g){return [g.sub,g.beats,g.main,g.weak,g.accent,g.strong].join('|')}
 function prepareClicks(grid=readGrid()){clickBuffer(grid.main,1,grid.strong);clickBuffer(grid.weak,0,grid.strong)}
