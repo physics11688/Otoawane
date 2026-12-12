@@ -380,6 +380,101 @@ function makeExercise(concert,trans,oct,kind,bars,pattern,rhythm,rng=Math.random
  const voiced=voicePhrase(draft,notes,root,kind,style,pattern,rng);
  return {root,sig,measures:enrichChromatic(applyTies(voiced,feel,pattern),root,sig,kind,style,pattern,rhythm,chromaticMode,rng,octaves),style,feel,credit:'曲の構成：'+form.name+' ／ フレーズの接続・跳躍後の動き・長い音・終止を考慮',form:formKey};
 }
+
+let learnedCorpus=null,corpusLoading=null;
+function learnedWeighted(rows,rng){
+ let sum=rows.reduce((v,r)=>v+r.weight,0),at=rng()*sum;
+ for(const r of rows){at-=r.weight;if(at<=0)return r}return rows.at(-1);
+}
+function learnedModelExercise(data,group,concert,trans,oct,kind,bars,octaves,pattern,rng=Math.random){
+ const model=data.groups[group];if(!model||model.pieces<10)throw Error('このジャンルの学習データはまだありません。');
+ const root=rootFor(concert,trans,oct,kind),sig=signature(root,kind),mode=MINORS.has(kind)?'minor':'major';
+ const allowed=new Set([3,4,6,9,12,18,24]),limit=12*octaves;
+ let prev='^',prev2='^',previousPitch=null,previousMask=0,pending=false,previousNote=null;
+ const measures=[],toneCounts={};let fallback=0;
+ function contexts(at,last){
+  const t=model.tables,keys=[mode+'|'+at+'|'+prev2+'|'+prev,mode+'|'+at+'|'+prev,mode+'|'+at,mode+'|'+at+'|end'+(last?1:0)];
+  const weights=[4,2,0.55,last?2.5:.15],combined=new Map();
+  keys.forEach((k,i)=>{const list=t[k]||[],total=list.reduce((n,r)=>n+r[1],0);for(const [token,count] of list)combined.set(token,(combined.get(token)||0)+weights[i]*count/Math.max(1,total))});
+  return combined;
+ }
+ function harmony(at){
+  const list=model.harmony[mode+'|'+Math.floor(at/12)+'|'+previousMask]||model.harmony[mode+'|'+Math.floor(at/12)]||[];
+  if(!list.length)return 0;return +learnedWeighted(list.map(([token,count])=>({token,weight:count})),rng).token;
+ }
+ function pitch(pc,interval){
+  let xs=[];for(let x=pc;x<=limit;x+=12)xs.push(root.midi+x);
+  if(previousPitch===null)return xs.reduce((a,b)=>Math.abs(b-root.midi-limit*.4)<Math.abs(a-root.midi-limit*.4)?b:a);
+  return xs.reduce((a,b)=>Math.abs(b-previousPitch-interval)<Math.abs(a-previousPitch-interval)?b:a);
+ }
+ function spellLearned(m,interval){
+  const base=makeScale(concert,trans,oct,kind,'up').notes.find(n=>n.midi===m);
+  if(base)return base;
+  // Choose a written accidental relative to the key, preserving the actual pitch.
+  const candidates=[];for(let d=root.d-2;d<=root.d+7*octaves+2;d++)try{const n=spelled(m,d);candidates.push(n)}catch{}
+  candidates.sort((a,b)=>(Math.abs(a.acc)+.3*Math.abs(a.acc-sig[a.letter])+(interval>0&&a.acc<0||interval<0&&a.acc>0?.25:0))-(Math.abs(b.acc)+.3*Math.abs(b.acc-sig[b.letter])+(interval>0&&b.acc<0||interval<0&&b.acc>0?.25:0)));
+  return candidates[0];
+ }
+ for(let b=0;b<bars;b++){
+  let at=0,bar=[];const last=b===bars-1;
+  while(at<48){
+   const rem=48-at,mask=harmony(at),choices=[];
+   for(const [token,prob] of contexts(at,last)){
+    const [pc0,d0,tie0,di0]=token.split(':'),d=+d0,tie=+tie0,di=+di0,rest=pc0==='r',pc=+pc0;
+    if(!allowed.has(d)||d>rem||!Number.isFinite(di)||rest&&pending)continue;
+    const tripletPosition=at%3!==0;
+    if(tripletPosition&&d!==4||d===4&&at%12!==0&&at%12!==4&&at%12!==8)continue;
+    if(d!==4&&at%3!==0)continue;
+    if(d===4&&rem<12-at%12)continue;
+    if(!!(tie&1)!==pending||last&&at+d===48&&(tie&2))continue;
+    if(rest){if(last&&at+d===48)continue;choices.push({token,d,tie,rest,weight:prob*.85});continue}
+    if(pc<0||pc>11)continue;
+    const m=pending?previousPitch:pitch(pc,di);
+    if(pending&&mod(m-root.midi,12)!==pc)continue;
+    if(previousPitch!==null&&!pending&&(Math.abs(m-previousPitch)>12||pattern==='step'&&Math.abs(m-previousPitch)>2))continue;
+    if(last&&at+d===48&&pc!==0)continue;
+    const err=previousPitch===null?0:Math.abs(m-previousPitch-di);
+    let weight=prob*Math.exp(-err*.35);
+    if(mask&&at%12===0&&mask&(1<<pc))weight*=1.35;
+    if(pattern==='leap'&&previousPitch!==null&&Math.abs(m-previousPitch)>=3)weight*=1.4;
+    if(last&&rem<=12&&pc===0)weight*=2.4;
+    choices.push({token,d,tie,m,di,rest:false,weight});
+   }
+   let pick=choices.length?learnedWeighted(choices,rng):null;
+   if(!pick){
+    // Explicitly counted repair when no observed transition fits meter/range.
+    // Finish triplet groups or fill with an available legal duration.
+    fallback++;
+    const d=at%3!==0?4:[24,18,12,9,6,3].find(v=>v<=rem)||4;
+    let m=previousPitch??root.midi;
+    if(last&&d===rem&&!pending){m=[root.midi,root.midi+12,...(octaves===2?[root.midi+24]:[])].reduce((a,z)=>Math.abs(z-m)<Math.abs(a-m)?z:a)}
+    pick={token:mod(m-root.midi,12)+':'+d+':'+(pending?1:0)+':0',d,tie:pending?1:0,m,di:0,rest:false};
+   }
+   const {d,tie,m,rest,di,token}=pick;
+   let n;
+   if(rest)n={rest:true,units:d/6};
+   else{
+    n={...(pending&&previousNote?previousNote:spellLearned(m,di)),units:d/6,tieIn:!!(tie&1),tieOut:!!(tie&2)};
+    previousPitch=m;previousNote=n;toneCounts[mod(m-root.midi,12)]=(toneCounts[mod(m-root.midi,12)]||0)+1;
+   }
+   pending=!!(tie&2);prev2=prev;prev=token.split(':').slice(0,3).join(':');previousMask=mask;
+   bar.push(n);at+=d;
+  }
+  measures.push(bar);
+ }
+ return {root,sig,measures,style:'corpus',feel:'learned',credit:'実曲統計モデル：'+model.pieces+'曲・'+model.bars+'小節・'+model.events+'イベントから学習 ／ 制約による補完 '+fallback+'箇所',fallback};
+}
+async function loadLearnedCorpus(){
+ if(learnedCorpus)return learnedCorpus;
+ if(!corpusLoading)corpusLoading=fetch('assets/score-model/model.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('学習済みモデルがまだ公開されていません。');return r.json()}).then(m=>{
+ if(m.schema!==1||!m.groups||!Object.values(m.groups).some(g=>g.pieces>=10))throw Error('学習済みデータがありません。');
+ learnedCorpus=m;const names={song:'歌曲・ロマン派',classical:'クラシック・弦楽四重奏',early:'初期ポピュラー・ラグタイム系'};
+ $s('scoreCorpusGroup').innerHTML=Object.entries(m.groups).map(([k,g])=>'<option value="'+esc(k)+'">'+esc(names[k]||k)+'（'+g.pieces+'曲）</option>').join('');
+ $s('scoreCorpusStatus').textContent='学習済み：'+Object.values(m.groups).reduce((n,g)=>n+g.pieces,0)+'曲。出典と実数を表示しています。';return m;
+ }).catch(e=>{corpusLoading=null;$s('scoreCorpusStatus').textContent=e.message;throw e});
+ return corpusLoading;
+}
+
 function planAccidentals(measure,sig){const state=new Map();return measure.map(n=>{if(n.rest)return n;if(n.tieIn)return {...n,mark:''};const before=state.has(n.d)?state.get(n.d):sig[n.letter];state.set(n.d,n.acc);return {...n,mark:before===n.acc?'':accText(n.acc)}})}
 
 
@@ -391,10 +486,27 @@ const line=(x1,y1,x2,y2,width=1)=>el('line',{x1,y1,x2,y2,stroke:'currentColor','
 function textAt(x,y,value,size=18,extra=''){return '<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="currentColor" '+extra+'>'+esc(value)+'</text>'}
 function settings(){return {concert:+$s('scoreKey').value,trans:$s('scoreTrans').value,oct:+$s('scoreOct').value,kind:$s('scoreScale').value,clef:$s('scoreClef').value}}
 function rebuild(){
- stopScore();const practice=$s('scoreMode').value==='exercise',style=$s('scoreStyle').value||'free',theme=practice&&STYLES[style]?.theme;$s('scoreScale').disabled=!!theme;$s('scorePattern').disabled=!!theme;$s('scoreForm').disabled=!!theme;if(theme)$s('scoreScale').value=STYLES[style].scale;const v=settings();$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
- const result=practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style,$s('scoreForm').value,$s('scoreChromatic').value||'auto'):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
- current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
- const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];$s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';$s('scoreNotes').textContent=practice?(result.credit||'4小節ごとのフレーズ：モチーフ → 応答（息継ぎ） → 変奏 → 主音への終止。')+(result.feel==='swing'?' ／ 8分音符はスウィングで再生。':'')+(GROOVES.has(result.feel)?' ／ タイ '+result.measures.flat().filter(n=>n.tieOut).length+' 箇所（タイは再発音しません）。':'')+' ／ 音階外の装飾音 '+result.measures.flat().filter(n=>n.chromatic).length+' 音':result.notes.map(n=>n.name).join(' – ');$s('scoreStatus').textContent='';renderScore();
+ stopScore();const mode=$s('scoreMode').value,corpus=mode==='corpus',practice=mode!=='scale',style=$s('scoreStyle').value||'free',theme=practice&&!corpus&&STYLES[style]?.theme;
+ $s('scoreScale').disabled=!!theme;$s('scorePattern').disabled=!!theme;$s('scoreForm').disabled=!!theme||corpus;
+ $s('scoreStyle').disabled=corpus;$s('scoreRhythm').disabled=corpus;$s('scoreChromatic').disabled=corpus;
+ $s('scoreCorpusControls').hidden=!corpus;$s('scoreExerciseControls').hidden=!practice;$s('scoreDirectionWrap').hidden=practice;
+ if(theme)$s('scoreScale').value=STYLES[style].scale;
+ if(corpus&&!['major','naturalMinor'].includes($s('scoreScale').value))$s('scoreScale').value='major';
+ const v=settings();$s('scoreStatus').textContent='';
+ if(corpus&&!learnedCorpus){
+  current=null;$s('scorePaper').innerHTML='';$s('scoreCaption').textContent='実曲学習モデル';$s('scoreNotes').textContent='';$s('scoreFormula').textContent='';
+  $s('scoreCorpusStatus').textContent='学習済みモデルを確認中…';
+  loadLearnedCorpus().then(()=>{if($s('scoreMode').value==='corpus')rebuild()}).catch(()=>{if($s('scoreMode').value==='corpus')$s('scoreStatus').textContent='公開済みモデルがありません。従来の生成とは区別しています。'});return;
+ }
+ let result;
+ try{
+ result=corpus?learnedModelExercise(learnedCorpus,$s('scoreCorpusGroup').value,v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,+$s('scoreRange').value,$s('scorePattern').value):practice?makeExercise(v.concert,v.trans,v.oct,v.kind,+$s('scoreBars').value,$s('scorePattern').value,$s('scoreRhythm').value,Math.random,+$s('scoreRange').value,style,$s('scoreForm').value,$s('scoreChromatic').value||'auto'):makeScale(v.concert,v.trans,v.oct,v.kind,$s('scoreDirection').value);
+ }catch(e){current=null;$s('scorePaper').innerHTML='';$s('scoreStatus').textContent=e.message;return}
+ current={...v,...result,measures:practice?result.measures:scaleMeasures(result.notes),practice};$s('scoreCaption').textContent=SCALES[v.kind][0]+' ／ 実音 '+label(KEYS[v.concert])+' → 記譜 '+label(result.root.key)+' ／ '+(corpus?'実曲学習':practice?STYLES[style].name+' ／ '+(result.feel==='theme'?'主題・変奏':RHYTHMS[result.feel]?.name||'練習譜'):'2オクターブ')+' ／ '+(v.clef==='treble'?'ト音':'ヘ音')+'記号';
+ const scaleDegrees={blues:'1 – ♭3 – 4 – ♭5 – 5 – ♭7',majorBlues:'1 – 2 – ♭3 – 3 – 5 – 6',blueAltered:'1 – 2 – ♭3 – 4 – ♭5 – 6 – ♭7',blueAdded:'1 – 2 – ♭3 – 3 – 4 – ♭5 – 5 – 6 – ♭7 – 7'};const degreeText=scaleDegrees[v.kind];
+ $s('scoreFormula').textContent=degreeText?'構成音：'+degreeText+'（12平均律での練習用表記）':'';
+ $s('scoreNotes').textContent=practice?(result.credit||'生成練習譜')+(result.feel==='swing'?' ／ 8分音符はスウィングで再生。':'')+(GROOVES.has(result.feel)?' ／ タイ '+result.measures.flat().filter(n=>n.tieOut).length+' 箇所（タイは再発音しません）。':''):result.notes.map(n=>n.name).join(' – ');
+ renderScore();
 }
 function renderScore(){
  if(!current)return;const host=$s('scorePaper');if(!host.clientWidth)return;const {clef,sig,measures}=current,bottom=clef==='treble'?4*7+2:2*7+4,dense=measures.some(b=>b.length>10),per=host.clientWidth>=530&&!dense?2:1,W=per===2?760:dense?600:400,step=5.3;host.classList.toggle('score-dense',dense);
@@ -458,7 +570,7 @@ async function playScore(){
 }
 $s('scoreKey').innerHTML=KEYS.map((n,i)=>'<option value="'+i+'">'+label(n)+'</option>').join('');
 $s('scoreScale').innerHTML=Object.entries(SCALES).map(([k,v])=>'<option value="'+k+'">'+esc(v[0])+'</option>').join('');
-for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange','scoreForm','scoreChromatic'])$s(id).addEventListener('change',rebuild);
+for(const id of ['scoreMode','scoreKey','scoreTrans','scoreOct','scoreScale','scoreDirection','scoreBars','scorePattern','scoreRhythm','scoreRange','scoreForm','scoreChromatic','scoreCorpusGroup'])$s(id).addEventListener('change',rebuild);
 $s('scoreForm').innerHTML='<option value="auto">おまかせ（毎回変化）</option>'+Object.entries(FORMS).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('');
 $s('scoreStyle').innerHTML='<optgroup label="オリジナルの様式">'+Object.entries(STYLES).filter(([k,v])=>!v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup><optgroup label="名曲のモチーフ・変奏">'+Object.entries(STYLES).filter(([k,v])=>v.theme).map(([k,v])=>'<option value="'+k+'">'+esc(v.name)+'</option>').join('')+'</optgroup>';
 $s('scoreStyle').addEventListener('change',()=>{const style=STYLES[$s('scoreStyle').value];if(style.scale)$s('scoreScale').value=style.scale;rebuild()});
