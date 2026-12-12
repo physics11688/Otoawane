@@ -24,6 +24,10 @@ jobs:
           mkdir -p _site
           cp index.html audio-check.html manifest.webmanifest sw.js .nojekyll _site/
           cp -r css js assets _site/
+      - name: Prepare lossless instrument recordings
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          python3 scripts/prepare_models.py _site/assets/models
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
