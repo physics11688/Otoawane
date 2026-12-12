@@ -307,24 +307,25 @@ function renderScore(){
 }
 function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scoreStop').disabled=true;$s('scoreAudioInfo').textContent='';document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
 // Native, band-limited waveforms only. No custom harmonic boosts.
-function scorePlaybackPitch(midi,trans,mode){return midi-OFFSETS[trans]+(mode==='octave'?12:0)}
+function scorePlaybackPitch(midi,trans,octave=0){return midi-OFFSETS[trans]+12*octave}
+function playbackOctave(){const n=Number($s('scorePlaybackOctave').value);return [-1,0,1].includes(n)?n:0}
 function createScoreVoice(ctx,hz,mode){const o=ctx.createOscillator();o.type=mode==='sine'?'sine':'triangle';o.frequency.value=hz;return o;}
 async function playScore(test=false){
  test=test===true;if(playing){stopScore();if(!test)return}const score=test?{trans:'C',measures:[[{midi:60,units:2},{rest:true,units:1},{midi:36,units:2}]]}:current;if(!score)return;if(score.practice&&!validDisplayedExcerpt(score)){$s('scoreStatus').textContent='長い休止区間があるため再生できません。';return;}
  stopScore();const gen=++playGeneration;playing=true;$s('scorePlay').textContent='再生中';$s('scoreStop').disabled=false;
- try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration)return;if(activeTab!=='score'||document.hidden){stopScore();return}if(ctx.state!=='running')throw Error('音声出力が停止しています。もう一度再生してください。');const mode=test?'plain':($s('scoreSound').value||'plain');const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08;const timeline=scoreTimeline(score.measures),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit}));
+ try{stopModel();if(metroRunning||metroPending)stopMetro();if(stream||micPending)stopMic();if(droneOn||dronePending)stopDrone();const ctx=await audio(false);if(gen!==playGeneration)return;if(activeTab!=='score'||document.hidden){stopScore();return}if(ctx.state!=='running')throw Error('音声出力が停止しています。もう一度再生してください。');const mode=test?'plain':($s('scoreSound').value||'plain'),octave=test?0:playbackOctave();const unit=30/Math.max(40,Math.min(220,+$s('scoreTempo').value||100)),start=ctx.currentTime+.08;const timeline=scoreTimeline(score.measures),elapsed=timeline.duration*unit,intervals=timeline.frames.map(v=>({start:start+v.start*unit,end:start+v.end*unit}));
  if(!timeline.attacks.length)throw Error('再生する音符がありません。');
  const volume=Math.max(0,Math.min(1,+$s('scoreVolume').value/100));
  for(const n of timeline.attacks){
-  const t=start+n.start*unit,duration=(n.end-n.start)*unit,hz=freq(scorePlaybackPitch(n.midi,score.trans,mode));
+  const t=start+n.start*unit,duration=(n.end-n.start)*unit,hz=freq(scorePlaybackPitch(n.midi,score.trans,octave));
   if(!Number.isFinite(hz)||hz<=0)throw Error('音高が不正です。');
   const o=createScoreVoice(ctx,hz,mode),g=ctx.createGain(),level=volume*.48;
   const attack=Math.min(.018,duration*.2),release=Math.min(.045,duration*.2);
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(level,t+attack);g.gain.setValueAtTime(level,t+duration-release);g.gain.linearRampToValueAtTime(0,t+duration);
   o.connect(g);g.connect(master);o.onended=()=>{o.disconnect();g.disconnect()};nodes.push(o);o.start(t);o.stop(t+duration);
  }
- const hzList=timeline.attacks.map(n=>freq(scorePlaybackPitch(n.midi,score.trans,mode)));
- $s('scoreAudioInfo').textContent=(test?'音出し確認：C4 → C2 ／ ':'再生中：')+Math.min(...hzList).toFixed(1)+'–'+Math.max(...hzList).toFixed(1)+' Hz'+(mode==='octave'?'（聞き取り用＋1オクターブ）':'（実音）');
+ const hzList=timeline.attacks.map(n=>freq(scorePlaybackPitch(n.midi,score.trans,octave)));
+ $s('scoreAudioInfo').textContent=(test?'音出し確認：C4 → C2 ／ ':'再生中：')+Math.min(...hzList).toFixed(1)+'–'+Math.max(...hzList).toFixed(1)+' Hz'+(octave===0?'（通常の実音）':'（再生音 '+(octave>0?'+1':'−1')+' オクターブ）');
 
  let last=-1;const tick=()=>{if(gen!==playGeneration)return;const t=ctx.currentTime;if(t>=start+elapsed){stopScore();return}const i=intervals.findIndex(v=>t>=v.start&&t<v.end);if(!test&&(i!==last||i>=0&&!document.querySelector('#scorePaper .score-playing'))){document.querySelector('#scorePaper .score-playing')?.classList.remove('score-playing');if(i>=0)document.querySelector('[data-score-event="'+i+'"]')?.classList.add('score-playing');last=i}playRaf=requestAnimationFrame(tick)};playRaf=requestAnimationFrame(tick);
  }catch(e){if(gen===playGeneration){stopScore();$s('scoreStatus').textContent=e.message}}
@@ -337,7 +338,7 @@ for(const id of ['scoreKey','scoreTrans','scoreOct','scoreDirection','scoreBars'
 for(const id of ['scoreCorpusGroup','scoreCorpusMeter'])$s(id).addEventListener('change',()=>{updateWorkChoices();rebuild()});
 $s('scoreClef').addEventListener('change',()=>{$s('scoreOct').value=$s('scoreClef').value==='treble'?'4':'2';rebuild()});
 $s('scoreOctDown').onclick=()=>changePitch(0,-1);$s('scoreOctUp').onclick=()=>changePitch(0,1);$s('scoreSemiDown').onclick=()=>changePitch(-1,0);$s('scoreSemiUp').onclick=()=>changePitch(1,0);
-$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound').addEventListener('change',stopScore);$s('scoreTempo').addEventListener('change',()=>{stopScore();$s('scoreTempo').value=String(Math.max(40,Math.min(220,+$s('scoreTempo').value||100)))});$s('scoreVolume').addEventListener('input',()=>{$s('scoreVolumeText').textContent=$s('scoreVolume').value+'%';if(playing)stopScore()});$s('scorePlay').onclick=()=>playScore();$s('scoreSoundCheck').onclick=()=>playScore(true);$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{if(!current)return;stopScore();renderScore();window.print()};
+$s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound').addEventListener('change',stopScore);$s('scorePlaybackOctave').addEventListener('change',stopScore);$s('scoreTempo').addEventListener('change',()=>{stopScore();$s('scoreTempo').value=String(Math.max(40,Math.min(220,+$s('scoreTempo').value||100)))});$s('scoreVolume').addEventListener('input',()=>{$s('scoreVolumeText').textContent=$s('scoreVolume').value+'%';if(playing)stopScore()});$s('scorePlay').onclick=()=>playScore();$s('scoreSoundCheck').onclick=()=>playScore(true);$s('scoreStop').onclick=stopScore;$s('scorePrint').onclick=()=>{if(!current)return;stopScore();renderScore();window.print()};
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current||current.practice!==($s('scoreMode').value==='corpus'))rebuild();else renderScore()}else stopScore()}));
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(activeTab==='score')renderScore()},120)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScore()});window.addEventListener('pagehide',stopScore);
