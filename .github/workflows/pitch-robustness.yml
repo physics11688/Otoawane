@@ -1,0 +1,30 @@
+name: Beginner-like recording stress tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/test_pitch_robustness.cjs'
+      - '.github/workflows/pitch-robustness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install decoder
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - uses: actions/cache@v4
+        with:
+          path: _pitch_test/expanded
+          key: iowa-expanded-pitch-v1
+      - name: Collect real recordings
+        run: test -f _pitch_test/expanded/manifest.json || python3 scripts/prepare_expanded_pitch_test.py
+      - name: Compare clean and degraded recordings
+        run: node scripts/test_pitch_robustness.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: robust-pitch-report
+          path: robust-report.json
