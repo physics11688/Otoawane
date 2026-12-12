@@ -1,0 +1,26 @@
+name: Wind detector comparison
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/compare_wind_pitch.cjs'
+      - '.github/workflows/compare-wind-pitch.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install decoder
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - uses: actions/cache@v4
+        with:
+          path: _pitch_test/expanded
+          key: iowa-expanded-pitch-v1
+      - name: Collect real recordings
+        run: test -f _pitch_test/expanded/manifest.json || python3 scripts/prepare_expanded_pitch_test.py
+      - name: Compare candidate detectors
+        run: node scripts/compare_wind_pitch.cjs
