@@ -3,11 +3,74 @@
 let clickWindows=[],lastCleanListen=-Infinity,lastStableEvidence=-Infinity,droneCleanFrom=-Infinity,lastFollowConfirmed=-Infinity,followCandidate=null;let ac,master,metroBus,droneBus,stream,source,analyser,buf,spec,raf=0,metroTimer=0,metroRunning=false,next=0,step=0,gridInterval=0,activeTab='metro',lastMidi=null,stableMidi=null,stableCount=0,droneOn=false,droneOsc=null,droneGain=null,droneMidi=null,listenAfter=0,lastFrame=0,lastValid=0,history=[],lastPitch=null,visualQueue=[],visualRaf=0,activeGrid=null,clickNodes=new Set(),tapTimes=[],metroPending=false,metroGeneration=0,micPending=null,micGeneration=0,dronePending=false,droneGeneration=0,previewGeneration=0, echoQueue=Promise.resolve();
 // iOS: Web Audio defaults to an ambient audio session, which can be muted by the silent switch.
 let audioNeedsReset=false,audioInterruptTimer=0;
+// Independent input/output selection; no guessed device names or IDs.
+let routeInputId='',routeOutputId='',routeBusy=false,routeScan=0,routeInputs=[],routeOutputs=[];
+function routeContextSupported(){return typeof (window.AudioContext||window.webkitAudioContext)?.prototype?.setSinkId==='function'}
+function routeMediaSupported(){return typeof $('modelAudio')?.setSinkId==='function'}
+function routeInputConstraints(){return {echoCancellation:metroRunning&&!$('follow').checked,noiseSuppression:false,autoGainControl:false,channelCount:1,...(routeInputId?{deviceId:{exact:routeInputId}}:{})}}
+function routeOptions(select,devices,selected,label){
+ const options=[new Option(label,'')];
+ for(const [i,d] of devices.entries())if(d.deviceId&&d.deviceId!=='default')options.push(new Option(d.label||(select.id==='audioInput'?'マイク ':'出力機器 ')+(i+1),d.deviceId));
+ if(selected&&!options.some(o=>o.value===selected)){const missing=new Option('選択した機器（未検出）',selected);missing.disabled=true;options.push(missing)}
+ select.replaceChildren(...options);select.value=selected;
+}
+function routeTrackStatus(){
+ const track=stream?.getAudioTracks()[0],settings=track?.getSettings?.()||{};
+ const label=track?.label||routeInputs.find(d=>d.deviceId&&d.deviceId===settings.deviceId)?.label;
+ $('audioInputStatus').textContent=track?'使用中（ブラウザ報告）：'+(label||'マイク名は取得できません')+(routeInputId&&settings.deviceId&&settings.deviceId!==routeInputId?' ／ 指定と異なる入力IDです':''):'マイク停止中。開始すると使用中の入力を表示します。';
+ $('audioInput').disabled=!!stream||!!micPending;
+}
+function routeOutputStatus(){
+ const supported=routeContextSupported(),select=$('audioOutput');
+ select.disabled=routeBusy||!supported||(!routeOutputs.some(d=>d.deviceId&&d.deviceId!=='default')&&!routeOutputId);
+ $('audioOutputPick').hidden=!supported||typeof navigator.mediaDevices?.selectAudioOutput!=='function';
+ $('audioOutputPick').disabled=routeBusy;
+ $('audioOutputStatus').textContent=!supported?'出力先は端末側で選択してください（このブラウザではWeb Audioの出力指定不可）。':routeOutputId?'指定：'+(routeOutputs.find(d=>d.deviceId===routeOutputId)?.label||'選択した出力機器')+'（実際の出力先は端末でも確認）'+(routeMediaSupported()?'':'。実録音は端末の設定に従います。'):'端末の現在の出力先に従います。';
+}
+async function refreshAudioRoutes(){
+ const gen=++routeScan;
+ try{
+  if(!navigator.mediaDevices?.enumerateDevices){$('audioRouteNotice').textContent='機器一覧を取得できません。端末のオーディオ設定を使ってください。';return}
+  const list=await navigator.mediaDevices.enumerateDevices();if(gen!==routeScan)return;
+  routeInputs=list.filter(d=>d.kind==='audioinput'&&d.deviceId);
+  routeOutputs=list.filter(d=>d.kind==='audiooutput'&&d.deviceId);
+  routeOptions($('audioInput'),routeInputs,routeInputId,'端末の設定に従う');
+  routeOptions($('audioOutput'),routeOutputs,routeOutputId,'端末の設定に従う');
+  $('audioRouteNotice').textContent=routeInputs.some(d=>d.label)?'マイク変更は測定を停止してから行ってください。':'機器名はマイクの使用許可後に表示されます。';
+ }catch(e){if(gen===routeScan)$('audioRouteNotice').textContent='機器一覧を取得できません：'+e.message}
+ finally{if(gen===routeScan){routeTrackStatus();routeOutputStatus()}}
+}
+async function applyContextOutput(ctx){
+ if(typeof ctx.setSinkId!=='function'){if(routeOutputId)throw Error('このブラウザでは再生先を指定できません。');return}
+ if((ctx.sinkId||'')!==routeOutputId)await ctx.setSinkId(routeOutputId);
+}
+async function applyModelOutput(){
+ const element=$('modelAudio');
+ if(typeof element.setSinkId==='function'&&(element.sinkId||'')!==routeOutputId)await element.setSinkId(routeOutputId);
+}
+async function chooseAudioOutput(id){
+ if(routeBusy||!routeContextSupported())return;
+ routeBusy=true;routeOutputStatus();const old=routeOutputId;routeOutputId=id;
+ try{if(ac&&ac.state!=='closed')await applyContextOutput(ac);await applyModelOutput();$('audioRouteNotice').textContent='出力設定を変更しました。端末で実際の出力先を確認してください。'}
+ catch(e){routeOutputId=old;try{if(ac&&ac.state!=='closed')await applyContextOutput(ac);await applyModelOutput()}catch{}$('audioRouteNotice').textContent='出力先を変更できません：'+e.message}
+ finally{routeBusy=false;routeOptions($('audioOutput'),routeOutputs,routeOutputId,'端末の設定に従う');routeOutputStatus()}
+}
+function initAudioRoutes(){
+ $('audioInput').onchange=()=>{if(stream||micPending){$('audioInput').value=routeInputId;return}routeInputId=$('audioInput').value;routeTrackStatus()};
+ $('audioOutput').onchange=()=>chooseAudioOutput($('audioOutput').value);
+ $('audioOutputPick').onclick=async()=>{try{const device=await navigator.mediaDevices.selectAudioOutput();if(device?.deviceId){routeOutputs=routeOutputs.filter(d=>d.deviceId!==device.deviceId).concat(device);await chooseAudioOutput(device.deviceId)}}catch(e){$('audioRouteNotice').textContent='出力先の選択を完了できませんでした：'+e.message}};
+ $('audioRouteRefresh').onclick=refreshAudioRoutes;
+ $('audioRoutes').addEventListener('toggle',()=>{if($('audioRoutes').open)refreshAudioRoutes()});
+ navigator.mediaDevices?.addEventListener?.('devicechange',refreshAudioRoutes);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAudioRoutes()});
+ routeOutputStatus();refreshAudioRoutes();
+}
+
 function setAudioSession(recording){try{const session=navigator.audioSession;if(session){const type=recording?'play-and-record':'playback';if(session.type!==type)session.type=type;}}catch{}}
 function releaseAudioSession(){try{if(navigator.audioSession)navigator.audioSession.type='auto'}catch{}}
 function resetAudioContext(){const previous=ac;ac=master=metroBus=droneBus=null;audioNeedsReset=false;clearTimeout(audioInterruptTimer);clickCache.clear();clickWindows=[];lastCleanListen=lastStableEvidence=droneCleanFrom=lastFollowConfirmed=-Infinity;followCandidate=null;if(previous&&previous.state!=='closed')try{previous.close().catch(()=>{})}catch{}}
 async function resumeAudio(ctx,prime=false){let timer;try{const resumed=ctx.state==='running'?Promise.resolve():ctx.resume();if(prime){const node=ctx.createBufferSource();node.buffer=ctx.createBuffer(1,128,ctx.sampleRate);node.connect(ctx.destination);node.onended=()=>node.disconnect();node.start(0)}await Promise.race([resumed,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('音声を開始できません。もう一度タップしてください。iPhoneでは消音モードも確認してください。')),2200)})]);if(ctx.state!=='running')throw Error('音声が一時停止しています。もう一度タップしてください。')}finally{clearTimeout(timer)}}
-async function audio(recording=false){const capture=!!stream;setAudioSession(capture);if(ac&&(ac.state==='closed'||(audioNeedsReset&&!stream&&!metroRunning)))resetAudioContext();if(!ac){const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('このブラウザは音声再生に対応していません。');ac=new Audio({latencyHint:'interactive'});master=ac.createGain();master.gain.value=1;const limiter=ac.createWaveShaper();limiter.curve=outputLimitCurve();master.connect(limiter);limiter.connect(ac.destination);metroBus=ac.createGain();metroBus.gain.value=+$('metroVol').value/100;metroBus.connect(master);droneBus=ac.createGain();droneBus.gain.value=+$('droneVol').value/100;droneBus.connect(master);volumes();const ctx=ac;ctx.addEventListener('statechange',()=>{if(ctx!==ac)return;clearTimeout(audioInterruptTimer);if(ctx.state==='closed'||ctx.state==='interrupted'||ctx.state==='suspended'){audioInterruptTimer=setTimeout(()=>{if(ctx!==ac||ctx.state==='running'||micPending||metroPending||dronePending||document.hidden)return;if(metroRunning||stream){stopMetro();stopMic();audioNeedsReset=true;$('metroError').textContent='音声が中断されました。開始をもう一度押してください。';$('micError').textContent=$('metroError').textContent;}},1500)}})}try{await resumeAudio(ac,true);return ac}catch(e){if(!stream&&!metroRunning)audioNeedsReset=true;throw e}}
+async function audio(recording=false){const capture=!!stream;setAudioSession(capture);if(ac&&(ac.state==='closed'||(audioNeedsReset&&!stream&&!metroRunning)))resetAudioContext();if(!ac){const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('このブラウザは音声再生に対応していません。');ac=new Audio({latencyHint:'interactive'});master=ac.createGain();master.gain.value=1;const limiter=ac.createWaveShaper();limiter.curve=outputLimitCurve();master.connect(limiter);limiter.connect(ac.destination);metroBus=ac.createGain();metroBus.gain.value=+$('metroVol').value/100;metroBus.connect(master);droneBus=ac.createGain();droneBus.gain.value=+$('droneVol').value/100;droneBus.connect(master);volumes();const ctx=ac;ctx.addEventListener('statechange',()=>{if(ctx!==ac)return;clearTimeout(audioInterruptTimer);if(ctx.state==='closed'||ctx.state==='interrupted'||ctx.state==='suspended'){audioInterruptTimer=setTimeout(()=>{if(ctx!==ac||ctx.state==='running'||micPending||metroPending||dronePending||document.hidden)return;if(metroRunning||stream){stopMetro();stopMic();audioNeedsReset=true;$('metroError').textContent='音声が中断されました。開始をもう一度押してください。';$('micError').textContent=$('metroError').textContent;}},1500)}})}try{await resumeAudio(ac,true);await applyContextOutput(ac);return ac}catch(e){if(!stream&&!metroRunning)audioNeedsReset=true;throw e}}
 function volumes(){ $('metroDroneVol').value=$('droneVol').value;$('metroDroneVolText').textContent=$('droneVol').value+'%';for(const [id,bus] of [['metroVol',metroBus],['droneVol',droneBus]]){const n=+$ (id).value;$(id+'Text').textContent=n+'%';if(bus){bus.gain.cancelScheduledValues(ac.currentTime);bus.gain.setTargetAtTime(n/100,ac.currentTime,.015)}}}
 function bpmSet(n){$('bpm').value=clamp(Math.round(n),30,240);$('bpmText').textContent=$('bpm').value}function dots(){const e=$('dots');e.replaceChildren();for(let i=0;i<+$('beats').value;i++){const d=document.createElement('span');d.className='dot'+(i===0?' first':'');e.append(d)}}
 // Deterministic, peak-normalized synthetic percussion. No external sound files.
@@ -87,9 +150,9 @@ const names=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];fun
 function yin(samples,sr,minHz=30){const half=Math.floor(samples.length/2),lo=Math.max(2,Math.floor(sr/4200)),hi=Math.min(half-2,Math.floor(sr/minHz));let sum=0;const d=new Float64Array(hi+2);d[0]=1;let tau=-1;for(let t=1;t<=hi+1;t++){let v2=0;for(let j=0;j<half;j++){const v=samples[j]-samples[j+t];v2+=v*v}sum+=v2;d[t]=sum?v2*t/sum:1;if(t>=lo+1&&d[t-1]<.15&&d[t]>=d[t-1]){tau=t-1;break}}if(tau<0)return null;const l=d[tau-1],c=d[tau],r=d[tau+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;return {f:sr/(tau+shift),confidence:clamp(1-c,0,1)}}
 function detectPitch(buffer,sr,shortOnly=false){const factor=Math.max(1,Math.floor(sr/24000));const size=Math.floor(buffer.length/factor),samples=new Float32Array(size);for(let i=0;i<size;i++){let sum=0;for(let k=0;k<factor;k++)sum+=buffer[i*factor+k];samples[i]=sum/factor}const n=Math.min(size,Math.round(sr/factor*.072));const fast=yin(samples.subarray(size-n),sr/factor,55);if(fast&&fast.f>=55){if(factor>1&&fast.f>900){const full=buffer.subarray(Math.max(0,buffer.length-Math.round(sr*.045)));const precise=yin(full,sr,Math.max(55,fast.f*.8));if(precise&&Math.abs(Math.log2(precise.f/fast.f))<.08)return precise}return fast;}if(shortOnly){return yin(samples,sr/factor,30)}return yin(samples,sr/factor,30)}
 function syncEcho(){const track=stream?.getAudioTracks()[0];if(!track||!track.applyConstraints)return;const enabled=metroRunning&&!$('follow').checked;echoQueue=echoQueue.catch(()=>{}).then(async()=>{if(track!==stream?.getAudioTracks()[0]||track.readyState==='ended')return;if(enabled!==(metroRunning&&!$('follow').checked))return;if(track.getSettings?.().echoCancellation===enabled)return;try{await track.applyConstraints({echoCancellation:enabled,noiseSuppression:false,autoGainControl:false,channelCount:1});}catch{}})}
-function micButtons(pending){for(const id of ['micStart','toneMic']){$(id).disabled=pending;$(id).textContent=pending?'マイクを準備中…':stream?'マイクを停止':'マイクを開始'}}
-async function startMic(){if(micPending)return micPending;if(stream){try{await audio(true);return true}catch(e){$('micError').textContent=e.message;return false}}const gen=++micGeneration;micButtons(true);$('micError').textContent='';const job=(async()=>{try{await audio(true);if(!metroRunning)releaseAudioSession();if(!navigator.mediaDevices?.getUserMedia)throw Error('マイクはHTTPSまたはlocalhostで開いてください。');const candidate=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:metroRunning&&!$('follow').checked,noiseSuppression:false,autoGainControl:false,channelCount:1},video:false});if(gen!==micGeneration){candidate.getTracks().forEach(t=>t.stop());return false}stream=candidate;setAudioSession(true);await resumeAudio(ac);if(gen!==micGeneration||stream!==candidate){candidate.getTracks().forEach(t=>t.stop());return false}for(const track of stream.getTracks())track.addEventListener('ended',()=>{if(stream===candidate){stopMic();$('micError').textContent=$('analysisStatus').textContent='マイク接続が終了しました。再度開始してください。'}});source=ac.createMediaStreamSource(stream);analyser=ac.createAnalyser();analyser.fftSize=8192;analyser.smoothingTimeConstant=.06;buf=new Float32Array(analyser.fftSize);spec=new Float32Array(analyser.frequencyBinCount);source.connect(analyser);syncEcho();await startEnvelope();if(gen!==micGeneration)return false;$('micState').textContent='マイク ON';$('analysisStatus').textContent='音を出してください';listenAfter=performance.now()+250;lastFrame=0;raf=requestAnimationFrame(frame);return true}catch(e){if(gen===micGeneration){stopMic();$('micError').textContent=$('analysisStatus').textContent=e.name==='NotAllowedError'?'マイクの使用が許可されていません。ブラウザの設定を確認してください。':e.message}return false}})();micPending=job;try{return await job}finally{if(micPending===job){micPending=null;micButtons(false)}}}
-function stopMic(){analysisLive=null;micGeneration++;stopEnvelope();if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;setAudioSession(false);source?.disconnect();source=null;analyser=null;cancelAnimationFrame(raf);stopDrone();lastMidi=stableMidi=lastPitch=null;stableCount=0;history=[];spectralHistory=[];latestSpectrum=null;$('micState').textContent='マイク停止';micButtons(!!micPending);$('analysisStatus').textContent='マイク停止中';clearDisplay();drawAnalysis(null,null,null);refreshReference()}
+function micButtons(pending){$('audioInput').disabled=pending||!!stream;for(const id of ['micStart','toneMic']){$(id).disabled=pending;$(id).textContent=pending?'マイクを準備中…':stream?'マイクを停止':'マイクを開始'}}
+async function startMic(){if(micPending)return micPending;if(stream){try{await audio(true);return true}catch(e){$('micError').textContent=e.message;return false}}const gen=++micGeneration;micButtons(true);$('micError').textContent='';const job=(async()=>{try{await audio(true);if(!metroRunning)releaseAudioSession();if(!navigator.mediaDevices?.getUserMedia)throw Error('マイクはHTTPSまたはlocalhostで開いてください。');const candidate=await navigator.mediaDevices.getUserMedia({audio:routeInputConstraints(),video:false});if(gen!==micGeneration){candidate.getTracks().forEach(t=>t.stop());return false}stream=candidate;setAudioSession(true);await resumeAudio(ac);await applyContextOutput(ac);if(gen!==micGeneration||stream!==candidate){candidate.getTracks().forEach(t=>t.stop());return false}for(const track of stream.getTracks())track.addEventListener('ended',()=>{if(stream===candidate){stopMic();$('micError').textContent=$('analysisStatus').textContent='マイク接続が終了しました。再度開始してください。'}});source=ac.createMediaStreamSource(stream);analyser=ac.createAnalyser();analyser.fftSize=8192;analyser.smoothingTimeConstant=.06;buf=new Float32Array(analyser.fftSize);spec=new Float32Array(analyser.frequencyBinCount);source.connect(analyser);syncEcho();await startEnvelope();if(gen!==micGeneration)return false;$('micState').textContent='マイク ON';refreshAudioRoutes();$('analysisStatus').textContent='音を出してください';listenAfter=performance.now()+250;lastFrame=0;raf=requestAnimationFrame(frame);return true}catch(e){if(gen===micGeneration){stopMic();$('micError').textContent=$('analysisStatus').textContent=e.name==='NotAllowedError'?'マイクの使用が許可されていません。ブラウザの設定を確認してください。':routeInputId&&['NotFoundError','OverconstrainedError'].includes(e.name)?'指定したマイクを使用できません。音声設定で選び直してください。':e.message}return false}})();micPending=job;try{return await job}finally{if(micPending===job){micPending=null;micButtons(false);routeTrackStatus()}}}
+function stopMic(){analysisLive=null;micGeneration++;stopEnvelope();if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;setAudioSession(false);routeTrackStatus();source?.disconnect();source=null;analyser=null;cancelAnimationFrame(raf);stopDrone();lastMidi=stableMidi=lastPitch=null;stableCount=0;history=[];spectralHistory=[];latestSpectrum=null;$('micState').textContent='マイク停止';micButtons(!!micPending);$('analysisStatus').textContent='マイク停止中';clearDisplay();drawAnalysis(null,null,null);refreshReference()}
 $('micStart').onclick=$('toneMic').onclick=()=>stream?stopMic():startMic();
 let dronePhase='listen',phaseAt=0,quietReady=0,quietEnd=0;
 function stopOsc(){if(droneOsc){const o=droneOsc,g=droneGain,now=ac.currentTime;g.gain.cancelScheduledValues(now);g.gain.setTargetAtTime(0,now,.006);if(dronePhase==='sound')droneCleanFrom=Math.max(droneCleanFrom,now+outputLag()+.06);try{o.stop(now+.04)}catch{};o.onended=()=>{o.disconnect();g.disconnect()};droneOsc=droneGain=null}}
@@ -293,3 +356,4 @@ async function loadResearchModels(){
  $('researchModelStatus').textContent=loaded?('研究用実録音 '+loaded+' 件を追加。楽器・実音・強弱を選べます。Good-soundsは非営利の教育利用に限ります。'):'研究音源はまだ利用できません。アイオワ大学の録音は引き続き利用できます。';
 }
 loadResearchModels();
+initAudioRoutes();
