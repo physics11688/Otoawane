@@ -305,7 +305,7 @@ function renderScore(){
  markup+='<svg class="score-system" role="img" aria-label="第'+(r+1)+'小節から" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">'+m+'</svg>';
  }host.innerHTML=markup;
 }
-function stopScore(){playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scorePlay').setAttribute('aria-pressed','false');$s('scoreAudioInfo').textContent='';document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
+function stopScore(){globalThis.practiceStopScale?.();playGeneration++;playing=false;if(playRaf)cancelAnimationFrame(playRaf);playRaf=0;for(const n of nodes){try{n.stop()}catch{}try{n.disconnect()}catch{}}nodes=[];$s('scorePlay').textContent='見本を再生';$s('scorePlay').setAttribute('aria-pressed','false');$s('scoreAudioInfo').textContent='';document.querySelectorAll('#scorePaper .score-playing').forEach(n=>n.classList.remove('score-playing'))}
 // Native, band-limited waveforms only. No custom harmonic boosts.
 function scorePlaybackPitch(midi,trans,octave=0){return midi-OFFSETS[trans]+12*octave}
 function playbackOctave(){const n=Number($s('scorePlaybackOctave').value);return [-1,0,1].includes(n)?n:0}
@@ -342,6 +342,7 @@ $s('scoreGenerate').onclick=()=>{selectedExcerpt=null;rebuild()};$s('scoreSound'
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='score'){if(!current||current.practice!==($s('scoreMode').value==='corpus'))rebuild();else renderScore()}else stopScore()}));
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(activeTab==='score')renderScore()},120)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScore()});window.addEventListener('pagehide',stopScore);
+globalThis.practiceScalePlan=()=>{if(!current||current.practice)return null;const tl=scoreTimeline(current.measures);return {notes:tl.attacks.map(n=>({m:scorePlaybackPitch(n.midi,current.trans,playbackOctave()),start:n.start,end:n.end})),duration:tl.duration,tempo:Math.max(40,Math.min(220,+$s('scoreTempo').value||100))}};
 rebuild();
 
 })();
