@@ -130,7 +130,11 @@ const TRIAD_STYLES=new Set(['fanfare','march','baroque']);
 const SONG_STYLES=new Set(['lyrical','ballad','folk','celtic','tango']);
 function harmonicPlan(kind,style,b,bars){
  const last=b===bars-1,part=Math.floor(b/(bars/4)),pos=b%4;
- if(last)return {first:[7,2,11,10],second:[0,3,4,7],landing:[0]};
+ if(last){
+  if(TONAL_MAJOR.has(kind)||TONAL_MINOR.has(kind))return {first:[7,2,11,5],second:[0,TONAL_MINOR.has(kind)?3:4,7],landing:[0]};
+  const pcs=SCALES[kind][1],fifth=pcs.reduce((a,x)=>Math.abs(x-7)<Math.abs(a-7)?x:a,0);
+  return {first:[fifth,0],second:[0,fifth],landing:[0]};
+ }
  if(kind==='blues'||kind==='blueAltered'||(style==='blues'&&kind==='blueAdded')){
   const roots=bars===4?[0,5,7,0]:[0,0,5,5,0,0,7,0],r=roots[b%roots.length];
   return {first:[r,r+3,r+7,r+10].map(x=>mod(x,12)),second:[r,r+3,r+7,r+10].map(x=>mod(x,12)),landing:[r,0,7,3]};
@@ -202,7 +206,11 @@ function voicePhrase(draft,notes,root,kind,style,pattern,rng,lockedBars=0){
     // Longer/stronger tones favour contextual anchors, while short offbeat
     // passing notes are not forced onto a chord.
     const nonChord=!chord.includes(pc);
-    if(nonChord&&(heavy||long))cost+=(long?1.6:.65)*(jazz?.65:1);
+    if(nonChord&&(heavy||long)){
+     const tonal=TONAL_MAJOR.has(kind)||TONAL_MINOR.has(kind);
+     cost+=(long?2.8:1.65)*(tonal?1:.45)*(jazz?.75:1);
+    }
+    if(phraseEdge&&(TONAL_MAJOR.has(kind)||TONAL_MINOR.has(kind))&&!t.harm.landing.includes(pc))cost+=1.1;
     if(phraseEdge&&!t.harm.landing.includes(pc))cost+=1.8;
     if(t.final){cost+=Math.abs(x-goal)*.3;if(st.i>=0&&dist>4)cost+=4+(dist-4)*1.2}
     if(st.i>=0){
@@ -236,73 +244,53 @@ function voicePhrase(draft,notes,root,kind,style,pattern,rng,lockedBars=0){
  return draft.map(bar=>bar.map(n=>n.rest?{rest:true,units:n.units}:{...notes[path[j++]],units:n.units}));
 }
 
-const CHROMATIC_PROFILES={
- swing:.24,bebop:.38,blues:.28,rag:.22,latin:.16,funk:.24,tango:.24,
- baroque:.13,march:.10,fanfare:.05,lyrical:.15,ballad:.17,folk:.06,celtic:.08,modal:.10,free:.16
-};
+// Chromatic notes are optional, local ornaments. There is no target quota.
+// Auto keeps them especially sparse and does not alter modal/folk or fanfare
+// melodies. Explicit "more" permits additional ornaments, not looser resolution.
+const CHROMATIC_PROFILES={swing:.055,bebop:.085,blues:.05,rag:.04,latin:.025,funk:.045,tango:.045,baroque:.022,march:.012,fanfare:0,lyrical:.018,ballad:.025,folk:0,celtic:0,modal:0,free:.025};
 function chromaticSpelling(midi,target,sig){
  const lower=midi<target.midi,preferred=target.d+(lower?-1:1);
  const candidates=[preferred,target.d,target.d+(lower?1:-1)].flatMap(d=>{try{return [spelled(midi,d)]}catch{return []}});
- candidates.sort((a,b)=>rank(a)-rank(b));
  function rank(n){return Math.abs(n.acc)*.8+(Math.abs(n.acc)>1?3:0)+(n.d===preferred?0:.75)+(n.acc===sig[n.letter]?-.2:0)+(lower&&n.acc<0||!lower&&n.acc>0?.45:0)}
- return candidates[0];
+ candidates.sort((a,b)=>rank(a)-rank(b));return candidates[0];
 }
-// Decorate a finished phrase without changing its anchor notes, metre, or tied chains.
-// A non-scale tone must lead into the next scale tone by one semitone, or be
-// part of a two-note enclosure that resolves immediately. No unprepared random notes.
 function enrichChromatic(measures,root,sig,kind,style,pattern,rhythm,mode,rng,octaves,lockedBars=0){
- if(mode==='off'||kind==='chromatic'||kind==='melodicChromatic'||pattern==='step'&&mode==='auto')return measures;
- const pcs=new Set(SCALES[kind][1]),inScale=n=>!n.rest&&pcs.has(mod(n.midi-root.midi,12)),
- limit=root.midi+12*octaves,lo=root.midi,isOutside=m=>m>=lo&&m<=limit&&!pcs.has(mod(m-root.midi,12));
- const jazz=JAZZ_STYLES.has(style),profile=CHROMATIC_PROFILES[style]??.12;
- const density=mode==='high'?Math.min(.42,profile*1.45+.13):profile;
- const result=measures.map(bar=>bar.map(n=>({...n})));
- const refs=result.flatMap((bar,b)=>bar.map((n,i)=>({n,b,i,start:bar.slice(0,i).reduce((sum,v)=>sum+scoreTicks(v.units),0)})));
- const possibilities=[];
+ if(mode==='off'||kind==='chromatic'||kind==='melodicChromatic'||pattern==='step')return measures;
+ const tonal=TONAL_MAJOR.has(kind)||TONAL_MINOR.has(kind),jazz=JAZZ_STYLES.has(style);
+ const profile=CHROMATIC_PROFILES[style]??0;
+ if(mode==='auto'&&(!profile||!tonal&&!jazz))return measures;
+ const probability=mode==='high'?Math.min(.32,.12+profile*2):Math.min(.18,profile*2);
+ const pcs=new Set(SCALES[kind][1]),inScale=n=>!n.rest&&pcs.has(mod(n.midi-root.midi,12)),hi=root.midi+12*octaves,lo=root.midi;
+ const out=measures.map(bar=>bar.map(n=>({...n})));
+ const refs=out.flatMap((bar,b)=>{let start=0;return bar.map(n=>{const r={n,b,start};start+=scoreTicks(n.units);return r})});
+ const perBar=new Map(),used=new Set();
  for(let i=1;i<refs.length-1;i++){
   const p=refs[i-1],x=refs[i],q=refs[i+1];
-  if(x.b<lockedBars||q.b<lockedBars||[p,x,q].some(v=>v.n.rest||v.n.tieIn||v.n.tieOut)||!inScale(p.n)||!inScale(x.n)||!inScale(q.n))continue;
-  if(x.n.units>2||x.n.units<.5||scoreTicks(x.n.units)%3!==0)continue;
-  const from=p.n.midi,to=q.n.midi,dist=to-from,options=[];
-  const heavy=x.start%24===0,weak=x.start%12!==0;
-  // Keep structural downbeats in restrained styles. Jazz may use accented approaches.
-  if(heavy&&!jazz&&mode!=='high')continue;
-  for(const m of [to-1,to+1]){
-   if(!isOutside(m)||Math.abs(m-x.n.midi)>3)continue;
-   const passing=dist!==0&&Math.sign(m-from)===Math.sign(dist)&&Math.abs(m-from)<Math.abs(dist)&&Math.abs(m-from)<=3;
-   const neighbor=dist===0&&Math.abs(m-from)===1;
-   const approach=Math.abs(m-from)<=5&&(jazz||mode==='high'||weak);
-   if(!passing&&!neighbor&&!approach)continue;
-   options.push({m,type:passing?'経過音':neighbor?'刺繍音':'半音アプローチ',score:(passing?3:neighbor?2.7:1.4)+(weak?.8:0)-Math.abs(m-x.n.midi)*.15});
-  }
-  if(options.length){options.sort((a,b)=>b.score-a.score);possibilities.push({i,option:options[0],score:options[0].score+rng()*1.3});}
+  if(x.b<lockedBars||q.b<lockedBars||[p,x,q].some(v=>v.n.rest||v.n.tieIn||v.n.tieOut)||![p,x,q].every(v=>inScale(v.n)))continue;
+  // Never replace an on-beat or sustained note, a tuplet, or a phrase endpoint.
+  if(x.n.units>.999999+1e-6||x.n.units<.5||scoreTicks(x.n.units)%3||x.start%12===0||q.n.units<x.n.units||x.b!==q.b||x.b===out.length-1&&q.n===out[q.b].filter(n=>!n.rest).at(-1))continue;
+  if(used.has(i-1)||used.has(i)||used.has(i+1))continue;
+  if((perBar.get(x.b)||0)>=(mode==='high'?2:1))continue;
+  const from=p.n.midi,to=q.n.midi,dist=to-from;
+  const harmonic=harmonicPlan(kind,style,q.b,out.length),anchor=q.start<24?harmonic.first:harmonic.second;
+  // A chromatic approach must resolve onto a structural tone in tonal music.
+  if(tonal&&!anchor.includes(mod(to-root.midi,12)))continue;
+  const options=[];
+  // Strict passing tone: fills a whole-tone gap with two semitone steps.
+  if(Math.abs(dist)===2)options.push({m:(from+to)/2,type:'経過音'});
+  // Strict neighbour: returns immediately to the same pitch.
+  if(dist===0)for(const m of [to-1,to+1])options.push({m,type:'刺繍音'});
+  // A restrained jazz approach from a third or smaller, in the same direction.
+  if(jazz&&mode==='high'&&Math.abs(dist)===3)options.push({m:to-Math.sign(dist),type:'半音アプローチ'});
+  const valid=options.filter(v=>v.m>=lo&&v.m<=hi&&!pcs.has(mod(v.m-root.midi,12))&&Math.abs(v.m-x.n.midi)<=1);
+  if(!valid.length||rng()>probability)continue;
+  const v=valid[Math.floor(rng()*valid.length)],note=chromaticSpelling(v.m,q.n,sig);if(!note)continue;
+  Object.assign(x.n,note,{chromatic:true,ornament:v.type});
+  for(let k=i-1;k<=i+1;k++)used.add(k);
+  perBar.set(x.b,(perBar.get(x.b)||0)+1);
  }
- // Enclosure: two short attacks above/below a target, then the target.
- // Keep at least one chromatic member, and leave the target unchanged.
- if(jazz||mode==='high')for(let i=1;i<refs.length-2;i++){
-  const p=refs[i-1],x=refs[i],y=refs[i+1],q=refs[i+2];
-  if(x.b<lockedBars||[p,x,y,q].some(v=>v.n.rest||v.n.tieIn||v.n.tieOut)||![p,x,y,q].every(v=>inScale(v.n)))continue;
-  if(x.n.units>1||y.n.units>1||Math.abs(x.n.units-y.n.units)>1e-6||x.b!==y.b)continue;
-  const to=q.n.midi,options=[[to+1,to-1],[to-1,to+1]].filter(([m,n])=>m>=lo&&m<=limit&&n>=lo&&n<=limit&&(isOutside(m)||isOutside(n))&&Math.abs(m-p.n.midi)<=5&&Math.abs(m-x.n.midi)<=4&&Math.abs(n-y.n.midi)<=4);
-  if(!options.length)continue;const [m,n]=options[Math.floor(rng()*options.length)];
-  possibilities.push({i,option:{m,n,type:'エンクロージャー'},score:3.1+rng()*1.1});
- }
- possibilities.sort((a,b)=>b.score-a.score);
- const used=new Set(),attackCount=refs.filter(v=>!v.n.rest&&!v.n.tieIn&&v.b>=lockedBars).length;
- let budget=Math.max(attackCount>=7&&possibilities.length?1:0,Math.round(attackCount*density)),changed=0;
- for(const {i,option} of possibilities){
-  const double=option.n!==undefined,tail=i+(double?2:1);
-  if(changed>=budget||double&&changed+2>budget||Array.from({length:tail-i+2},(_,k)=>i-1+k).some(k=>used.has(k)))continue;
-  const target=refs[tail].n;
-  const assign=(ref,m)=>{const note=chromaticSpelling(m,target,sig);if(!note)return false;Object.assign(ref.n,note,{chromatic:isOutside(m),ornament:option.type});return true};
-  if(!assign(refs[i],option.m))continue;
-  if(double)assign(refs[i+1],option.n);
-  for(let k=i-1;k<=tail;k++)used.add(k);
-  changed+=double?2:1;
- }
- return result;
+ return out;
 }
-
 function makeTheme(concert,trans,oct,kind,bars,rhythm,rng,octaves,style,chromaticMode='auto'){
  const def=STYLES[style],{root,notes,sig}=makeScale(concert,trans,oct,kind,'up'),candidates=notes.filter(n=>n.midi<=root.midi+12*octaves);
  const mode=resolvedRhythm(style,rhythm),native=mode==='theme',draft=[],pick=a=>a[Math.floor(rng()*a.length)];
