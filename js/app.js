@@ -482,7 +482,7 @@ function updateFollow(p,m,t,samples,db){
  lastFollowConfirmed=t;followCandidate=null;followHeld=false;playDrone(m);invalidateAnalysis();
 }
 $('drone').onclick=async()=>{if(droneOn){stopDrone();return}if(dronePending)return;const gen=++droneGeneration;dronePending=true;$('drone').disabled=true;let ok;try{const micJob=startMic();const outputJob=audio(true).catch(e=>{if(gen===droneGeneration)$('micError').textContent='基準音の再生：'+e.message;return null});const [captured,output]=await Promise.all([micJob,outputJob]);ok=captured&&!!output}finally{dronePending=false;$('drone').disabled=false}if(!ok||!stream||gen!==droneGeneration)return;droneOn=true;$('drone').textContent='基準音 ON';$('drone').classList.add('active');reacquire();};$('follow').onchange=()=>{ $('routeHeadphones').checked=$('metroHeadphones').checked=$('follow').checked;syncEcho();clearPitchEvidence();lastCleanListen=performance.now();if(droneOn)reacquire()};$('a4').onchange=()=>{ $('a4').value=a4();stableMidi=null;stableCount=0;invalidateAnalysis();if(lastPitch)showPitch(lastPitch,performance.now(),true);if(droneOn)reacquire()};$('instrument').onchange=()=>{analysisLive=null;$('toneInstrument').textContent=$('instrument').selectedOptions[0].textContent;history=[];spectralHistory=[];latestSpectrum=null;refreshReference();updateNotationLabels();updateDroneNote();if(lastPitch){drawStaff(null);showPitch(lastPitch,performance.now(),true)}else drawStaff(null)};
-function clearDisplay(){resetTunerView();if(staffMidi!==null)drawStaff(null);$('note').textContent='—';$('concertNote').textContent='—';$('pitchDesc').textContent='音を出すと測定します';$('cents').textContent='— cent';$('needle').style.opacity=0;setTunerMeter(null)}
+function clearDisplay(){resetTunerView();if(staffMidi!==null)drawStaff(null);$('note').textContent='—';$('concertNote').textContent='—';$('pitchDesc').textContent='音を出すと測定します';$('cents').textContent='— cent';setTunerMeter(null)}
 function instrumentKey(){const shift=instrumentShift();return ({2:'B♭管',14:'B♭管',9:'E♭管',21:'E♭管','-3':'E♭管',7:'F管',12:'1オクターブ移調','-12':'1オクターブ移調',0:'実音楽器'})[shift]||'移調楽器'}
 function updateNotationLabels(){const key=instrumentKey();$('noteMode').textContent='記譜音（'+key+'）';$('staffMode').textContent=key+'・記譜音'}
 function instrumentShift(){return Number($('instrument').selectedOptions[0]?.dataset.transpose||0)}
@@ -505,12 +505,12 @@ const tunerView={note:null,candidate:null,candidateSince:0,mean:0,last:0,meterAt
 function resetTunerView(){Object.assign(tunerView,{note:null,candidate:null,candidateSince:0,mean:0,last:0,meterAt:-Infinity,textAt:-Infinity,needle:null,rounded:null,state:'idle'})}
 function setTunerMeter(c){
  const v=tunerView;
- if(c===null){v.state='idle';$('tunerDisplay').dataset.pitchState='idle';$('pitchState').textContent='音を待っています';return}
+ if(c===null){v.state='idle';$('tunerDisplay').dataset.pitchState='idle';$('pitchState').textContent='音を待っています';$('tunerLockMessage').textContent='音を待っています';$('tunerLockMoving').style.transform='translateX(0px)';return}
  const abs=Math.abs(c);
  // Hysteresis around the relaxed center zone prevents color flicker.
  const state=(v.state==='center'?abs<=10:abs<=8)?'center':c<0?'flat':'sharp';
- if(state!==v.state){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state]}
- if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('needle').style.left=(50+clamp(c,-50,50))+'%'}
+ if(state!==v.state){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state];$('tunerLockMessage').textContent=({center:'ぴったり！',flat:'もう少し高く',sharp:'もう少し低く'})[state]}
+ if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('tunerLockMoving').style.transform='translateX('+(state==='center'?0:clamp(c,-50,50)*2.84)+'px)'}
 }
 function showPitch(p,t=performance.now(),force=false){
  const pitch=midi(p.f);if(!Number.isFinite(pitch))return;
@@ -532,7 +532,7 @@ function showPitch(p,t=performance.now(),force=false){
   v.mean+=(pitch-v.mean)*(1-Math.exp(-dt/320));
  }
  const c=clamp(100*(v.mean-v.note),-50,50);
- if(fresh||t-v.meterAt>=100){v.meterAt=t;$('needle').style.opacity=1;setTunerMeter(c)}
+ if(fresh||t-v.meterAt>=100){v.meterAt=t;setTunerMeter(c)}
  if(fresh||t-v.textAt>=500){
   v.textAt=t;
   // Display in 5-cent steps, with extra hysteresis near step boundaries.
@@ -572,7 +572,8 @@ function clefMarkup(clef,x,y,spacing){
 function staffLayout(geo,clef){return {spacing:11.5,center:4,anchor:clefAnchor(clef)}}
 function staffDisplayNote(m,clef){let displayed=m,octaves=0,geo=staffGeometry(displayed,clef);while(geo.d>12){displayed-=12;octaves++;geo=staffGeometry(displayed,clef)}while(geo.d< -4){displayed+=12;octaves--;geo=staffGeometry(displayed,clef)}return {displayed,octaves,geo}}
 function octaveLabel(n){return n===0?'':(Math.abs(n)*7+1)+(Math.abs(n)===1?(n>0?'va':'vb'):(n>0?'ma':'mb'))}
-function drawStaff(m){staffMidi=m;const e=$('staffSvg'),pref=$('clef').value;let clef=pref==='auto'?($('instrument').selectedOptions[0].dataset.clef||'treble'):pref;const shown=m===null?{geo:{d:4,ledgers:[]},octaves:0,displayed:null}:staffDisplayNote(m,clef),geo=shown.geo;const layout=staffLayout(geo,clef),spacing=layout.spacing,cy=d=>110+(layout.center-d)*spacing;let markup='';for(let i=0;i<=8;i+=2)markup+=`<line x1="26" x2="294" y1="${cy(i)}" y2="${cy(i)}" stroke="#c3b69a" stroke-width="1.35"/>`;markup+=clefMarkup(clef,35,cy(layout.anchor),spacing);if(m!==null){const y=cy(geo.d),up=geo.d<4;for(const d of geo.ledgers)markup+=`<line x1="162" x2="202" y1="${cy(d)}" y2="${cy(d)}" stroke="#d7c394" stroke-width="1.6"/>`;const acc=writtenSpelling(shown.displayed).mark;if(acc)markup+=`<text x="145" y="${y+spacing*.7}" font-size="${spacing*2.8}" fill="#ecd79e" text-anchor="middle">${acc}</text>`;markup+=`<ellipse cx="182" cy="${y}" rx="${spacing*1.25}" ry="${spacing*.76}" transform="rotate(-18 182 ${y})" fill="#d4af57"/><line x1="${182+(up?1:-1)*spacing}" x2="${182+(up?1:-1)*spacing}" y1="${y}" y2="${y+(up?-1:1)*spacing*3.5}" stroke="#d4af57" stroke-width="2"/>`;if(shown.octaves){const label=octaveLabel(shown.octaves);markup+=`<text x="240" y="${Math.max(20,Math.min(202,y+5))}" font-size="15" fill="#ecd79e" font-style="italic">${label}</text>`}e.setAttribute('aria-label',`${writtenNoteName(m)}${shown.octaves?'（'+octaveLabel(shown.octaves)+'）':''}、${({bass:'ヘ',treble:'ト',alto:'ハ（アルト）',tenor:'ハ（テナー）'})[clef]}音記号`)}else e.setAttribute('aria-label','音を待っています');e.innerHTML=markup}
+function staffAccidental(m,clef){const s=writtenSpelling(m);return clef==='bass'&&s.letter===6?(s.alter===-1?'':s.alter===0?'♮':s.mark):s.mark}
+function drawStaff(m){staffMidi=m;const e=$('staffSvg'),pref=$('clef').value;let clef=pref==='auto'?($('instrument').selectedOptions[0].dataset.clef||'treble'):pref;const shown=m===null?{geo:{d:4,ledgers:[]},octaves:0,displayed:null}:staffDisplayNote(m,clef),geo=shown.geo;const layout=staffLayout(geo,clef),spacing=layout.spacing,cy=d=>110+(layout.center-d)*spacing;let markup='';for(let i=0;i<=8;i+=2)markup+=`<line x1="16" x2="304" y1="${cy(i)}" y2="${cy(i)}" stroke="#e5dac1" stroke-width="1.65"/>`;markup+=clefMarkup(clef,25,cy(layout.anchor),spacing);if(clef==='bass')markup+=`<text x="106" y="${cy(2)+spacing*.7}" font-size="${spacing*3.1}" fill="#f1e7d0" text-anchor="middle">♭</text>`;if(m!==null){const y=cy(geo.d),up=geo.d<4;for(const d of geo.ledgers)markup+=`<line x1="162" x2="210" y1="${cy(d)}" y2="${cy(d)}" stroke="#f0e4cb" stroke-width="2"/>`;const acc=staffAccidental(shown.displayed,clef);if(acc)markup+=`<text x="149" y="${y+spacing*.7}" font-size="${spacing*3.1}" fill="#ecd79e" text-anchor="middle">${acc}</text>`;markup+=`<ellipse cx="186" cy="${y}" rx="${spacing*1.38}" ry="${spacing*.83}" transform="rotate(-18 186 ${y})" fill="#d4af57"/><line x1="${186+(up?1:-1)*spacing}" x2="${186+(up?1:-1)*spacing}" y1="${y}" y2="${y+(up?-1:1)*spacing*3.5}" stroke="#d4af57" stroke-width="2.5"/>`;if(shown.octaves){const label=octaveLabel(shown.octaves);markup+=`<text x="240" y="${Math.max(20,Math.min(202,y+5))}" font-size="18" font-weight="700" fill="#ecd79e" font-style="italic">${label}</text>`}e.setAttribute('aria-label',`${writtenNoteName(m)}${shown.octaves?'（'+octaveLabel(shown.octaves)+'）':''}、${({bass:'ヘ',treble:'ト',alto:'ハ（アルト）',tenor:'ハ（テナー）'})[clef]}音記号`)}else e.setAttribute('aria-label','音を待っています');e.innerHTML=markup}
 $('clef').onchange=()=>drawStaff(staffMidi);updateNotationLabels();drawStaff(null);
 // AudioWorklet receives contiguous audio blocks independently of animation frames.
 let envelopeNode=null,envelopeSink=null,envelopeGeneration=0,attackResult=null,attack=null,quiet=[],lastEnvTime=null;
