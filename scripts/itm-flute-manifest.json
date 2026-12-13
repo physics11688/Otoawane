@@ -1,0 +1,102 @@
+[
+  {
+    "audio": "GT-ITM-Flute-99/1_Bra_FirstMay_Tk1Tu1R1_AhSurely.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_1_Bra_FirstMay_Tk1Tu1R1_AhSurely.txt",
+    "id": 0
+  },
+  {
+    "audio": "GT-ITM-Flute-99/6_Bra_FirstMay_Tk1Tu2R3_TheFlowersOfRedHill.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_6_Bra_FirstMay_Tk1Tu2R3_TheFlowersOfRedHill.txt",
+    "id": 1
+  },
+  {
+    "audio": "GT-ITM-Flute-99/11_Bra_FirstMay_Tk4Tu2R1_Fishers.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_11_Bra_FirstMay_Tk4Tu2R1_Fishers.txt",
+    "id": 2
+  },
+  {
+    "audio": "GT-ITM-Flute-99/16_Bra_FirstMay_Tk7Tu2R1_MamasPet.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_16_Bra_FirstMay_Tk7Tu2R1_MamasPet.txt",
+    "id": 3
+  },
+  {
+    "audio": "GT-ITM-Flute-99/21_McD_DarbysFarewell_Tk1Tu1R1_TheKerryMan.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_21_McD_DarbysFarewell_Tk1Tu1R1_TheKerryMan.txt",
+    "id": 4
+  },
+  {
+    "audio": "GT-ITM-Flute-99/26_McD_DarbysFarewell_Tk7Tu2R1_TripToTheCottage.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_26_McD_DarbysFarewell_Tk7Tu2R1_TripToTheCottage.txt",
+    "id": 5
+  },
+  {
+    "audio": "GT-ITM-Flute-99/31_Mol_HeatheryBreeze_Tk2Tu1R1_TheBushInBloom.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_31_Mol_HeatheryBreeze_Tk2Tu1R1_TheBushInBloom.txt",
+    "id": 6
+  },
+  {
+    "audio": "GT-ITM-Flute-99/36_Mol_ShadowsOnStone_Tk2Tu1R1_TheCribOfPerches.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_36_Mol_ShadowsOnStone_Tk2Tu1R1_TheCribOfPerches.txt",
+    "id": 7
+  },
+  {
+    "audio": "GT-ITM-Flute-99/41_OGr_CnocBui_Tk11Tu2R1_JimDonoghues.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_41_OGr_CnocBui_Tk11Tu2R1_JimDonoghues.txt",
+    "id": 8
+  },
+  {
+    "audio": "GT-ITM-Flute-99/46_OGr_CnocBui_Tk1Tu2R1_TheHappyPolka.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_46_OGr_CnocBui_Tk1Tu2R1_TheHappyPolka.txt",
+    "id": 9
+  },
+  {
+    "audio": "GT-ITM-Flute-99/51_OGr_CnocBui_Tk2Tu1R4_TheFishermansLilt.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_51_OGr_CnocBui_Tk2Tu1R4_TheFishermansLilt.txt",
+    "id": 10
+  },
+  {
+    "audio": "GT-ITM-Flute-99/56_OGr_CnocBui_Tk5Tu1R2_GreenMountain.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_56_OGr_CnocBui_Tk5Tu1R2_GreenMountain.txt",
+    "id": 11
+  },
+  {
+    "audio": "GT-ITM-Flute-99/61_OGr_CnocBui_Tk8Tu2R1_TheOldBush.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_61_OGr_CnocBui_Tk8Tu2R1_TheOldBush.txt",
+    "id": 12
+  },
+  {
+    "audio": "GT-ITM-Flute-99/66_Tub_EaglesWhistle_Tk11Tu1R1_TheHumoursOfDerrykissanne.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_66_Tub_EaglesWhistle_Tk11Tu1R1_TheHumoursOfDerrykissanne.txt",
+    "id": 13
+  },
+  {
+    "audio": "GT-ITM-Flute-99/71_Tub_EaglesWhistle_Tk11Tu2R3_TheCampbellsAreComing.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_71_Tub_EaglesWhistle_Tk11Tu2R3_TheCampbellsAreComing.txt",
+    "id": 14
+  },
+  {
+    "audio": "GT-ITM-Flute-99/76_Tub_EaglesWhistle_Tk1Tu1R1_ForTheSakeOfOldDecency.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_76_Tub_EaglesWhistle_Tk1Tu1R1_ForTheSakeOfOldDecency.txt",
+    "id": 15
+  },
+  {
+    "audio": "GT-ITM-Flute-99/81_Lar_EssentialGuideCD2_Tk19Tu1R1_Study5.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_81_Lar_EssentialGuideCD2_Tk19Tu1R1_Study5.txt",
+    "id": 16
+  },
+  {
+    "audio": "GT-ITM-Flute-99/86_Lar_EssentialGuideCD2_Tk67Tu1R1_TomBillysJig.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_86_Lar_EssentialGuideCD2_Tk67Tu1R1_TomBillysJig.txt",
+    "id": 17
+  },
+  {
+    "audio": "GT-ITM-Flute-99/91_Lar_EssentialGuideCD2_Tk79Tu1R1_AFigForAKiss.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_91_Lar_EssentialGuideCD2_Tk79Tu1R1_AFigForAKiss.txt",
+    "id": 18
+  },
+  {
+    "audio": "GT-ITM-Flute-99/96_Lar_EssentialGuideCD2_Tk91Tu1R1_TheLadyOnTheIsland.wav",
+    "annotation": "GT-ITM-Flute-99/izzy_GT_96_Lar_EssentialGuideCD2_Tk91Tu1R1_TheLadyOnTheIsland.txt",
+    "id": 19
+  }
+]
