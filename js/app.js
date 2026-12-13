@@ -281,7 +281,7 @@ function bandPitch(w,sr,instrument,mode){
  return confidence>=.68?{f:best.f,confidence}:null
 }
 
-function detectPitch(buffer,sr,shortOnly=false,instrument=''){
+function baselinePitch(buffer,sr,shortOnly=false,instrument=''){
  const seconds=shortOnly?.085:.16;
  if(isClarinet(instrument))return clarinetPeriod(buffer,sr,seconds,instrument);
  // Keep the original detector for shortened speaker-mode analysis windows.
@@ -295,6 +295,110 @@ function detectPitch(buffer,sr,shortOnly=false,instrument=''){
  }
  return fundamentalPeriod(buffer,sr,seconds)
 }
+
+// Independent experimental implementation inspired by public tuner patents,
+// not a reproduction of a manufacturer's firmware.
+function tunerPeriod(w,sr,instrument,mode='dual'){
+ const ranges={flute:[245,3500],piccolo:[500,6500],oboe:[215,2200],'bb-clarinet':[135,3000],'eb-clarinet':[180,3500],'bass-clarinet':[55,2200],'bb-trumpet':[145,1800],'c-trumpet':[150,1900],'f-horn':[45,1800],trombone:[40,1500],euphonium:[35,1500],tuba:[27,1100],bassoon:[45,1500],'alto-sax':[125,1800],'tenor-sax':[80,1400],'baritone-sax':[55,1200],violin:[190,4000],viola:[125,2800],cello:[60,1800],'double-bass':[35,1200]};
+ const [min,max]=ranges[instrument]||[30,4000],n=w.length;
+ if(n<128)return null;
+ // Band limit at the original sample rate before any decimation.
+ const factor=Math.max(1,Math.floor(sr/Math.max(12000,max*5))),rate=sr/factor;
+ const lp=1-Math.exp(-2*Math.PI*Math.min(sr*.42,Math.max(1600,max*2.3))/sr),hp=1-Math.exp(-2*Math.PI*min*.48/sr);
+ const x=new Float32Array(Math.floor(n/factor));let low=0,l1=0,l2=0,raw=0,high=0,j=0,prev=0,crosses=0;
+ for(let k=0;k<n;k++){const v=w[k];low+=hp*(v-low);l1+=lp*(v-low-l1);l2+=lp*(l1-l2);raw+=v*v;high+=(v-l2)*(v-l2);if(k&&v*prev<0)crosses++;prev=v;if(k%factor===factor-1)x[j++]=l2}
+ let rms=0;for(const v of x)rms+=v*v;rms=Math.sqrt(rms/x.length);if(rms<1e-6)return null;
+ // Quantize sign and positive/negative peak regions independently.
+ const sign=new Int8Array(x.length),peak=new Int8Array(x.length);let state=0;
+ for(let k=0;k<x.length;k++){const v=x[k]/rms;if(v>.12)state=1;else if(v<-.12)state=-1;sign[k]=state;peak[k]=v>.85?1:v<-.85?-1:0}
+ const lo=Math.max(2,Math.floor(rate/max)),hi=Math.min(Math.ceil(rate/min),Math.floor(x.length*.40)),span=Math.min(x.length-hi-2,Math.round(rate*.095));
+ if(span<64||lo>=hi)return null;
+ const start=x.length-hi-span-2,vals=new Float64Array(hi+2),signs=new Float64Array(hi+2),peaks=new Float64Array(hi+2),waves=new Float64Array(hi+2);
+ for(let lag=lo-1;lag<=hi+1;lag++){let ss=0,pp=0,pn=0,xy=0,pow=0,ns=0;
+ for(let k=start;k<start+span;k+=2){const a=x[k],b=x[k+lag];ss+=sign[k]===sign[k+lag]?1:0;ns++;const u=peak[k],v=peak[k+lag];if(u||v){pn++;if(u===v)pp++}xy+=a*b;pow+=a*a+b*b}
+ const sc=2*ss/ns-1,pc=pn?pp/pn:0,wc=pow?2*xy/pow:0;
+ signs[lag]=sc;peaks[lag]=pc;waves[lag]=wc;vals[lag]=mode==='wave'?wc:mode==='sign'?sc:.25*sc+.25*pc+.5*wc
+ }
+ const candidates=[];for(let k=lo;k<=hi;k++){if(vals[k]<vals[k-1]||vals[k]<=vals[k+1])continue;const d=vals[k-1]-2*vals[k]+vals[k+1],delta=d?clamp(.5*(vals[k-1]-vals[k+1])/d,-.5,.5):0;const f=rate/(k+delta);if(f<min||f>max)continue;candidates.push({f,k,score:vals[k],sc:signs[k],pc:peaks[k],wc:waves[k]})}
+ if(!candidates.length)return null;
+ const best=Math.max(...candidates.map(q=>q.score)),limit=mode==='strict'?.065:.10;
+ // Prefer the shortest near-equivalent repeating period, not a fixed note.
+ const q=candidates.find(q=>q.score>=best-limit&&q.wc>=.48&&q.sc>=.28&&q.pc>=.28)||candidates.sort((a,b)=>b.score-a.score)[0];
+ if(q.wc<.48||q.sc<.25||q.pc<.22)return null;
+ // Noise evidence combines broadband residual and excessive zero crossings.
+ // It only vetoes low-periodicity candidates; breath plus a periodic tone is valid.
+ const noisy=high/Math.max(raw,1e-12)>.65&&crosses*sr/n>q.f*5;
+ if(mode==='strict'&&noisy&&q.wc<.75)return null;
+ const confidence=clamp(.50*q.wc+.25*q.sc+.25*q.pc,0,1);
+ return confidence>=.68?{f:q.f,confidence}:null
+}
+
+
+function adaptiveCandidates(w,sr,i){
+ const min={'flute':245,'oboe':215,'bb-clarinet':135,'bb-trumpet':145,'bassoon':45,'f-horn':45,'trombone':40,'tuba':27}[i]||30;
+ const win=ms=>w.subarray(Math.max(0,w.length-Math.round(sr*ms/1000)));
+ const ms=Math.max(40,Math.ceil(4000/min)),short=win(ms),mid=win(Math.max(80,ms)),long=win(120);
+ const p=baselinePitch(w,sr,false,i),q=tunerPeriod(w,sr,i,'dual');
+ const a=tunerPeriod(short,sr,i,'wave'),b=tunerPeriod(mid,sr,i,'wave'),c=baselinePitch(mid,sr,false,i),d=baselinePitch(long,sr,false,i);
+ // Short-window spectral estimate and independent periodicity.
+ const e=baselinePitch(short,sr,false,i);
+ let energy=0,old=0;for(let k=w.length-Math.min(w.length,Math.round(sr*.02));k<w.length;k++)energy+=w[k]*w[k];
+ const n=Math.min(Math.round(sr*.02),Math.floor(w.length/2));for(let k=w.length-2*n;k<w.length-n;k++)old+=w[k]*w[k];
+ return {p,q,a,b,c,d,e,ms,level:10*Math.log10(Math.max(1e-14,energy/n)),drop:energy/(old+1e-12)}
+}
+function adaptiveTracker(mode){
+ let last=null,pending=null,count=0,empty=0;
+ const ok=p=>p&&p.confidence>=.68,near=(p,q)=>ok(p)&&ok(q)&&Math.abs(Math.log2(p.f/q.f))<.025;
+ const midi=p=>Math.round(69+12*Math.log2(p.f/440));
+ return z=>{
+  if(z.level<-76){last=null;pending=null;count=0;return null}
+  const {p,q,a,b,c,d,e}=z;
+  if(mode==='short40')return ok(e)?e:a;
+  if(mode==='mid80')return ok(c)?c:b;
+  if(mode==='mid120')return d;
+  const votes=[{p:e,w:3},{p:a,w:2},{p:c,w:2},{p:b,w:1.5},{p:d,w:1},{p:p,w:1},{p:q,w:1}].filter(v=>ok(v.p));
+  if(!votes.length){if(++empty>=2)last=null;pending=null;count=0;return null}empty=0;
+  const clusters=[];for(const v of votes){let g=clusters.find(g=>near(g.p,v.p));if(!g){g={p:v.p,weight:0,items:[]};clusters.push(g)}g.weight+=v.w;g.items.push(v)}
+  clusters.sort((a,b)=>b.weight-a.weight);let g=clusters[0];
+  const fresh=near(e,a)||near(e,c)||near(a,c);
+  const recent=ok(e)?e:a;
+  if(mode==='fast'&&fresh&&ok(recent)){const h=clusters.find(g=>near(g.p,recent));if(h&&h.weight>=4)g=h}
+  if(mode==='stable'&&last!==null){const h=clusters.find(g=>midi(g.p)===last);if(h&&h.weight>=g.weight-1.5&&!fresh)g=h}
+  const chosen=g.items.find(v=>v.p===e)?.p||g.items.find(v=>v.p===c)?.p||g.p,m=midi(chosen);
+  if(last===m){pending=null;count=0;return chosen}
+  const octave=last!==null&&Math.abs(m-last)===12;
+  const shortAgreement=near(chosen,e)&&(near(chosen,a)||near(chosen,c));
+  if(mode==='fast'&&shortAgreement&&g.weight>=5){last=m;pending=null;count=0;return chosen}
+  if(!octave&&g.weight>=5&&shortAgreement){last=m;pending=null;count=0;return chosen}
+  if(octave&&shortAgreement&&near(chosen,b)&&g.weight>=7){last=m;pending=null;count=0;return chosen}
+  if(pending===m)count++;else{pending=m;count=1}
+  if(count>=2&&g.weight>=3.5){last=m;pending=null;count=0;return chosen}
+  return null
+ }
+}
+
+
+// v74: live tracking is isolated from single-frame model analysis and speaker guard.
+const adaptiveInstruments=new Set(['flute','oboe','bb-clarinet','bb-trumpet','bassoon','f-horn','trombone']);
+let livePitchTracker=null,livePitchKey='',livePitchTime=-Infinity;
+function detectPitch(buffer,sr,shortOnly=false,instrument=''){
+ return baselinePitch(buffer,sr,shortOnly,instrument);
+}
+function resetLivePitch(){livePitchTracker=null;livePitchKey='';livePitchTime=-Infinity}
+function livePitch(buffer,sr,shortOnly,instrument,t){
+ if(shortOnly||(!adaptiveInstruments.has(instrument)&&instrument!=='tuba')){resetLivePitch();return baselinePitch(buffer,sr,shortOnly,instrument)}
+ const key=instrument+'/'+sr;
+ if(key!==livePitchKey||t-livePitchTime>250){livePitchTracker=adaptiveTracker(instrument==='flute'?'stable':'fast');livePitchKey=key}
+ livePitchTime=t;
+ if(instrument==='tuba'){
+  // No redundant 149/149/120/170 ms calculations: retain existing detector;
+  // independent wave/peak correlation may recover a missing pitch.
+  const p=baselinePitch(buffer,sr,false,instrument);if(p&&p.confidence>=.68)return p;
+  return tunerPeriod(buffer,sr,instrument,'dual');
+ }
+ return livePitchTracker(adaptiveCandidates(buffer,sr,instrument));
+}
+
 function detectPitchLong(buffer,sr){return fundamentalPeriod(buffer,sr,.17)}
 function syncEcho(){const track=stream?.getAudioTracks()[0];if(metroRunning||droneOn)return;if(!track||!track.applyConstraints)return;const enabled=metroRunning&&!$('follow').checked;echoQueue=echoQueue.catch(()=>{}).then(async()=>{if(track!==stream?.getAudioTracks()[0]||track.readyState==='ended')return;if(enabled!==(metroRunning&&!$('follow').checked))return;if(track.getSettings?.().echoCancellation===enabled)return;try{await track.applyConstraints({echoCancellation:enabled,noiseSuppression:false,autoGainControl:false,channelCount:1});}catch{}})}
 function micButtons(pending){$('audioInput').disabled=pending||!!stream||!routeInputs.some(d=>d.deviceId&&d.deviceId!=='default');$('audioRouteMic').disabled=false;$('audioRouteMic').textContent=pending?'準備をキャンセル':stream?'マイクを停止・入力を変更':'マイクを開始・機器を確認';for(const id of ['micStart','toneMic']){$(id).disabled=false;$(id).textContent=pending?'準備をキャンセル':stream?'マイクを停止':'マイクを開始'}}
@@ -347,7 +451,7 @@ async function startMic(){
  micPending=task;
  try{return await task}finally{if(micPending===task){micPending=null;micStage='';micButtons(false);routeTrackStatus()}}
 }
-function stopMic(){globalThis.practiceStop?.();analysisLive=null;micGeneration++;micPending=null;micStage='';stopEnvelope();if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;setAudioSession(false);if(!metroRunning)audioNeedsReset=true;closeMicContext();routeTrackStatus();cancelAnimationFrame(raf);stopDrone();lastMidi=stableMidi=lastPitch=null;stableCount=0;history=[];spectralHistory=[];latestSpectrum=null;$('micState').textContent='マイク停止';micButtons(!!micPending);$('analysisStatus').textContent='マイク停止中';clearDisplay();drawAnalysis(null,null,null);refreshReference()}
+function stopMic(){resetLivePitch();globalThis.practiceStop?.();analysisLive=null;micGeneration++;micPending=null;micStage='';stopEnvelope();if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;setAudioSession(false);if(!metroRunning)audioNeedsReset=true;closeMicContext();routeTrackStatus();cancelAnimationFrame(raf);stopDrone();lastMidi=stableMidi=lastPitch=null;stableCount=0;history=[];spectralHistory=[];latestSpectrum=null;$('micState').textContent='マイク停止';micButtons(!!micPending);$('analysisStatus').textContent='マイク停止中';clearDisplay();drawAnalysis(null,null,null);refreshReference()}
 $('micStart').onclick=$('toneMic').onclick=()=>stream||micPending?stopMic():startMic();
 let dronePhase='listen',phaseAt=0,quietReady=0,quietEnd=0,followHeld=false,droneStarts=0,droneStops=0,outputInterrupts=0,lastDiagnostic=0;
 function stopOsc(){if(droneOsc){droneStops++;const o=droneOsc,g=droneGain,now=ac.currentTime;g.gain.cancelScheduledValues(now);g.gain.setTargetAtTime(0,now,.006);if(dronePhase==='sound')droneCleanFrom=Math.max(droneCleanFrom,now+outputLag()+.06);try{o.stop(now+.04)}catch{};o.onended=()=>{o.disconnect();g.disconnect()};droneOsc=droneGain=null}}
@@ -443,7 +547,7 @@ function drawAnalysis(p,db,hz){const valid=history.length>=3;const ps=valid?sd(h
 // Keep the long-tone reference stable across brief pitch-boundary crossings.
 function longToneAnchor(last,pitch,t){return last&&t-last.t<=350&&Math.abs(pitch-last.m)<.75?last.m:Math.round(pitch)}
 function paintLiveSpectrum(t){if(!analysisLive||!stream||metroRunning||droneOn||t-analysisLive.t>130||t-lastSpectrumPaint<32)return;lastSpectrumPaint=t;drawSpectrum(analysisLive.hz,analysisLive.db,analysisLive.m,t)}
-function frame(t){if(!stream)return;raf=requestAnimationFrame(frame);if(t-lastDiagnostic>=1000){lastDiagnostic=t;if($('audioRoutes').open)$('audioDiagnostic').textContent='入力：'+(micContext?.state||'停止')+' / 出力：'+(ac?.state||'停止')+' / 基準音の開始 '+droneStarts+'・停止 '+droneStops+' / 出力中断 '+outputInterrupts+' / '+($('follow').checked?'連続':'スピーカー');}if(!analyser||!micContext||micContext.state!=='running')return;const interval=activeTab==='tone'?50:40;if(t-lastFrame<interval){if(activeTab==='tone')paintLiveSpectrum(t);return;}lastFrame=t;if(t<listenAfter||!speakerListen(t))return;analyser.getFloatTimeDomainData(buf);const guard=speakerPitchWindow();if(guard===false){waitForCleanAudio(t);return}lastCleanListen=t;const samples=guard||buf;let sq=0,peak=0;const count=Math.min(samples.length,Math.round(micContext.sampleRate*.072));for(let i=samples.length-count;i<samples.length;i++){const v=samples[i];sq+=v*v;peak=Math.max(peak,Math.abs(v))}const db=20*Math.log10(Math.max(1e-7,Math.sqrt(sq/count)));let p=db>-76?detectPitch(samples,micContext.sampleRate,dronePhase==='quiet'&&!$('follow').checked,$('instrument').value):null;if(p&&((guard&&p.f*samples.length/micContext.sampleRate<3)||p.confidence<.68))p=null;globalThis.practicePitch?.(p,t,db,samples,micContext.sampleRate,peak);const clean=!metroRunning&&!droneOn&&peak<.98;if(p){lastPitch=p;lastValid=t;const m=Math.round(midi(p.f));lastMidi=m;showPitch(p,t);if(stableMidi===m&&t-lastStableEvidence<=650)stableCount++;else{stableMidi=m;stableCount=1}lastStableEvidence=t;updateFollow(p,m,t,samples,db);if(clean&&activeTab==='tone'){const pitch=midi(p.f),last=history.at(-1),anchor=longToneAnchor(last,pitch,t);if(last&&(anchor!==last.m||t-last.t>350))history=[];history.push({t,m:anchor,c:100*(pitch-anchor),db});analysisLive={t,hz:p.f,db,m:anchor};}}else{analysisLive=null;stableCount=0;updateFollow(null,null,t,null,db);if(t-lastValid>(guard?900:650)){lastMidi=lastPitch=null;clearDisplay();history=[];}}if(!clean){history=[];analysisLive=null;}history=history.filter(v=>t-v.t<=2000);$('analysisStatus').textContent=metroRunning?'メトロノームの音が混ざるため音質分析を停止中':droneOn?'基準音が混ざるため音質分析を停止中':peak>=.98?'入力が大きすぎます。端末を離してください。':p?'測定中：'+noteLabel(Math.round(midi(p.f))):'音を出してください';if(activeTab==='tone'){drawAnalysis(clean?p:null,clean?db:null,clean&&p?p.f:null);paintLiveSpectrum(t)}}
+function frame(t){if(!stream)return;raf=requestAnimationFrame(frame);if(t-lastDiagnostic>=1000){lastDiagnostic=t;if($('audioRoutes').open)$('audioDiagnostic').textContent='入力：'+(micContext?.state||'停止')+' / 出力：'+(ac?.state||'停止')+' / 基準音の開始 '+droneStarts+'・停止 '+droneStops+' / 出力中断 '+outputInterrupts+' / '+($('follow').checked?'連続':'スピーカー');}if(!analyser||!micContext||micContext.state!=='running')return;const interval=activeTab==='tone'?50:40;if(t-lastFrame<interval){if(activeTab==='tone')paintLiveSpectrum(t);return;}lastFrame=t;if(t<listenAfter||!speakerListen(t))return;analyser.getFloatTimeDomainData(buf);const guard=speakerPitchWindow();if(guard===false){waitForCleanAudio(t);return}lastCleanListen=t;const samples=guard||buf;let sq=0,peak=0;const count=Math.min(samples.length,Math.round(micContext.sampleRate*.072));for(let i=samples.length-count;i<samples.length;i++){const v=samples[i];sq+=v*v;peak=Math.max(peak,Math.abs(v))}const db=20*Math.log10(Math.max(1e-7,Math.sqrt(sq/count)));let p=db>-76?livePitch(samples,micContext.sampleRate,!!guard||(dronePhase==='quiet'&&!$('follow').checked),$('instrument').value,t):(resetLivePitch(),null);if(p&&((guard&&p.f*samples.length/micContext.sampleRate<3)||p.confidence<.68))p=null;globalThis.practicePitch?.(p,t,db,samples,micContext.sampleRate,peak);const clean=!metroRunning&&!droneOn&&peak<.98;if(p){lastPitch=p;lastValid=t;const m=Math.round(midi(p.f));lastMidi=m;showPitch(p,t);if(stableMidi===m&&t-lastStableEvidence<=650)stableCount++;else{stableMidi=m;stableCount=1}lastStableEvidence=t;updateFollow(p,m,t,samples,db);if(clean&&activeTab==='tone'){const pitch=midi(p.f),last=history.at(-1),anchor=longToneAnchor(last,pitch,t);if(last&&(anchor!==last.m||t-last.t>350))history=[];history.push({t,m:anchor,c:100*(pitch-anchor),db});analysisLive={t,hz:p.f,db,m:anchor};}}else{analysisLive=null;stableCount=0;updateFollow(null,null,t,null,db);if(t-lastValid>(guard?900:650)){lastMidi=lastPitch=null;clearDisplay();history=[];}}if(!clean){history=[];analysisLive=null;}history=history.filter(v=>t-v.t<=2000);$('analysisStatus').textContent=metroRunning?'メトロノームの音が混ざるため音質分析を停止中':droneOn?'基準音が混ざるため音質分析を停止中':peak>=.98?'入力が大きすぎます。端末を離してください。':p?'測定中：'+noteLabel(Math.round(midi(p.f))):'音を出してください';if(activeTab==='tone'){drawAnalysis(clean?p:null,clean?db:null,clean&&p?p.f:null);paintLiveSpectrum(t)}}
 $('changeInstrument').onclick=()=>{document.querySelector('[data-tab=tuner]').click();$('instrument').focus()};$('clear').onclick=()=>{analysisLive=null;history=[];spectralHistory=[];latestSpectrum=null;attackResult=null;resetAttack();$('attackMs').textContent='—';$('attackStatus').textContent='一度静かにしてから音を出してください。';drawAnalysis(null,null,null)};for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{analysisLive=null;activeTab=b.dataset.tab;for(const x of document.querySelectorAll('nav button'))x.classList.toggle('active',x===b);for(const s of document.querySelectorAll('main>section'))s.hidden=s.id!==activeTab;if(activeTab==='tone'){if(droneOn||dronePending)stopDrone();if(stream&&micContext&&!envelopeNode)void startEnvelope().catch(()=>{});history=[];spectralHistory=[];latestSpectrum=null;resetAttack();drawAnalysis(null,null,null);drawAttack()}else{stopEnvelope();spectralHistory=[];latestSpectrum=null;refreshReference();resetAttack()}if(activeTab==='tuner'){updateNotationLabels();if(lastPitch)showPitch(lastPitch,performance.now(),true)}};
 
 // Staff: diatonic positions, accidentals, ledger lines. Middle C = MIDI 60.
