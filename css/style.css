@@ -53,3 +53,22 @@ nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}nav butto
 #tuner .tuner-display[data-pitch-state="center"] .tuner-match{visibility:visible}
 #tuner .tuner-display[data-pitch-state="center"] .needle{width:5px;box-shadow:none}
 @media(prefers-reduced-motion:reduce){#tuner .tuner-display,#tuner .needle{transition:none}}
+
+/* Experimental lock feedback: geometry communicates success even without color. */
+#tuner .tuner-lock{margin:0 0 8px;padding:2px 0 5px;text-align:center;color:var(--tune-color);border-radius:10px;background:#ffffff05}
+#tuner .tuner-lock svg{display:block;width:100%;height:92px;max-width:340px;margin:auto;overflow:visible}
+#tuner .lock-target{opacity:.55}
+#tuner .lock-moving{transition:transform 100ms ease-out;opacity:1}
+#tuner .lock-confirm{opacity:0;transform-origin:140px 44px}
+#tuner .lock-message{font-weight:700;font-size:14px;min-height:21px;line-height:21px}
+#tuner .lock-direction path{opacity:0}
+#tuner .tuner-display[data-pitch-state="flat"] .lock-flat,#tuner .tuner-display[data-pitch-state="sharp"] .lock-sharp{opacity:.8}
+#tuner .tuner-display[data-pitch-state="idle"] .lock-moving{opacity:0}
+#tuner .tuner-display[data-pitch-state="idle"] .lock-message{color:var(--muted);font-weight:500}
+#tuner .tuner-display[data-pitch-state="center"] .lock-target,#tuner .tuner-display[data-pitch-state="center"] .lock-moving{opacity:0}
+#tuner .tuner-display[data-pitch-state="center"] .lock-confirm{opacity:1;animation:tuner-lock-snap 200ms ease-out both}
+#tuner .tuner-display[data-pitch-state="center"] .lock-rays{animation:tuner-lock-rays 240ms ease-out both;transform-origin:140px 44px}
+#tuner .tuner-display[data-pitch-state="center"] .lock-message{font-size:17px}
+@keyframes tuner-lock-snap{0%{transform:scale(.84)}55%{transform:scale(1.09)}100%{transform:scale(1)}}
+@keyframes tuner-lock-rays{0%{opacity:0;transform:scale(.7)}45%{opacity:1}100%{opacity:.8;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){#tuner .lock-moving{transition:none}#tuner .tuner-display[data-pitch-state="center"] .lock-confirm,#tuner .tuner-display[data-pitch-state="center"] .lock-rays{animation:none}}

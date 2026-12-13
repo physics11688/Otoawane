@@ -505,12 +505,12 @@ const tunerView={note:null,candidate:null,candidateSince:0,mean:0,last:0,meterAt
 function resetTunerView(){Object.assign(tunerView,{note:null,candidate:null,candidateSince:0,mean:0,last:0,meterAt:-Infinity,textAt:-Infinity,needle:null,rounded:null,state:'idle'})}
 function setTunerMeter(c){
  const v=tunerView;
- if(c===null){v.state='idle';$('tunerDisplay').dataset.pitchState='idle';$('pitchState').textContent='音を待っています';return}
+ if(c===null){v.state='idle';$('tunerDisplay').dataset.pitchState='idle';$('pitchState').textContent='音を待っています';$('tunerLockMessage').textContent='音を待っています';$('tunerLockMoving').style.transform='translateX(0px)';return}
  const abs=Math.abs(c);
  // Hysteresis around the relaxed center zone prevents color flicker.
  const state=(v.state==='center'?abs<=10:abs<=8)?'center':c<0?'flat':'sharp';
- if(state!==v.state){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state]}
- if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('needle').style.left=(50+clamp(c,-50,50))+'%'}
+ if(state!==v.state){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state];$('tunerLockMessage').textContent=({center:'ぴったり！',flat:'もう少し高く',sharp:'もう少し低く'})[state]}
+ if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('needle').style.left=(50+clamp(c,-50,50))+'%';$('tunerLockMoving').style.transform='translateX('+(state==='center'?0:clamp(c,-50,50)*1.65)+'px)'}
 }
 function showPitch(p,t=performance.now(),force=false){
  const pitch=midi(p.f);if(!Number.isFinite(pitch))return;
