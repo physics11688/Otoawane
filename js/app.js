@@ -505,12 +505,13 @@ const tunerView={note:null,candidate:null,candidateSince:0,mean:0,last:0,meterAt
 function resetTunerView(){Object.assign(tunerView,{note:null,candidate:null,candidateSince:0,mean:0,last:0,meterAt:-Infinity,textAt:-Infinity,needle:null,rounded:null,state:'idle'})}
 function setTunerMeter(c){
  const v=tunerView;
- if(c===null){v.state='idle';$('tunerDisplay').dataset.pitchState='idle';$('pitchState').textContent='音を待っています';$('tunerLockMessage').textContent='音を待っています';$('tunerLockMoving').style.transform='translateX(0px)';return}
+ if(c===null){v.state='idle';v.needle=null;$('tunerDisplay').dataset.pitchState='idle';$('pitchState').textContent='音を待っています';$('tunerLockMessage').textContent='音を待っています';$('tunerLockMoving').style.transform='translateX(0px)';return}
  const abs=Math.abs(c);
  // Hysteresis around the relaxed center zone prevents color flicker.
  const state=(v.state==='center'?abs<=10:abs<=8)?'center':c<0?'flat':'sharp';
- if(state!==v.state){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state];$('tunerLockMessage').textContent=({center:'ぴったり！',flat:'もう少し高く',sharp:'もう少し低く'})[state]}
- if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('tunerLockMoving').style.transform='translateX('+(state==='center'?0:clamp(c,-50,50)*2.84)+'px)'}
+ const changed=state!==v.state;
+ if(changed){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state];$('tunerLockMessage').textContent=({center:'ぴったり！',flat:'もう少し高く',sharp:'もう少し低く'})[state]}
+ if(changed||v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('tunerLockMoving').style.transform='translateX('+(state==='center'?0:clamp(c,-50,50)*2.84)+'px)'}
 }
 function showPitch(p,t=performance.now(),force=false){
  const pitch=midi(p.f);if(!Number.isFinite(pitch))return;
@@ -557,7 +558,7 @@ function frame(t){if(!stream)return;raf=requestAnimationFrame(frame);if(t-lastDi
 $('changeInstrument').onclick=()=>{document.querySelector('[data-tab=tuner]').click();$('instrument').focus()};$('clear').onclick=()=>{analysisLive=null;history=[];spectralHistory=[];latestSpectrum=null;attackResult=null;resetAttack();$('attackMs').textContent='—';$('attackStatus').textContent='一度静かにしてから音を出してください。';drawAnalysis(null,null,null)};const wideLayout=matchMedia('(min-width: 760px)');let dualEnabled=true,secondaryTab='tone';
 const panelIds=['metro','tuner','tone','score','practice'];
 function updateVisiblePanels(){const dual=dualVisible();if(secondaryTab===activeTab)secondaryTab=activeTab==='tone'?'tuner':'tone';const main=document.querySelector('main');main.classList.toggle('dual-layout',dual);$('dualControls').hidden=!dual;$('dualToggle').hidden=!wideLayout.matches;$('dualToggle').setAttribute('aria-pressed',String(dualEnabled));$('dualToggle').textContent=dualEnabled?'単独表示':'2画面表示';$('dualSelectors').hidden=!dual;for(const id of ['leftPanel','rightPanel']){const el=$(id),other=id==='leftPanel'?secondaryTab:activeTab;for(const opt of el.options)opt.disabled=opt.value===other;el.value=id==='leftPanel'?activeTab:secondaryTab;}for(const s of document.querySelectorAll('main>section')){s.hidden=!panelVisible(s.id);s.classList.toggle('panel-left',dual&&s.id===activeTab);s.classList.toggle('panel-right',dual&&s.id===secondaryTab)}for(const x of document.querySelectorAll('nav button')){x.classList.toggle('active',x.dataset.tab===activeTab);x.classList.toggle('secondary-active',dual&&x.dataset.tab===secondaryTab)}}
-function refreshVisiblePanels(){updateVisiblePanels();analysisLive=null;if(toneVisible()){if(stream&&micContext&&!envelopeNode)void startEnvelope().catch(()=>{});history=[];spectralHistory=[];latestSpectrum=null;resetAttack();drawAnalysis(null,null,null);drawAttack()}else{stopEnvelope();spectralHistory=[];latestSpectrum=null;refreshReference();resetAttack();stopModel()}if(tunerVisible()){updateNotationLabels();if(lastPitch)showPitch(lastPitch,performance.now(),true);else clearDisplay()}if(panelVisible('score'))globalThis.refreshScorePanel?.()}
+function refreshVisiblePanels(){updateVisiblePanels();analysisLive=null;if(toneVisible()){if(stream&&micContext&&!envelopeNode)void startEnvelope().catch(()=>{});history=[];spectralHistory=[];latestSpectrum=null;resetAttack();drawAnalysis(null,null,null);drawAttack()}else{stopEnvelope();spectralHistory=[];latestSpectrum=null;refreshReference();resetAttack();stopModel()}if(tunerVisible()){updateNotationLabels();if(lastPitch&&performance.now()-lastValid<=650)showPitch(lastPitch,performance.now(),true);else clearDisplay()}if(panelVisible('score'))globalThis.refreshScorePanel?.()}
 function changePanels(left,right=secondaryTab){globalThis.practiceStop?.();globalThis.stopScorePanel?.();activeTab=left;secondaryTab=right;if(toneVisible()&&!dualVisible()&&(droneOn||dronePending))stopDrone();refreshVisiblePanels()}
 for(const btn of document.querySelectorAll('nav button'))btn.onclick=()=>changePanels(btn.dataset.tab,btn.dataset.tab===secondaryTab?activeTab:secondaryTab);
 $('leftPanel').onchange=()=>changePanels($('leftPanel').value);

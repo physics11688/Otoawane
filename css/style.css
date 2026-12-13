@@ -118,3 +118,6 @@ nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}nav butto
  main.dual-layout>footer{grid-row:6;margin:0;font-size:11px;line-height:1.4}
 }
 @media screen and (min-width:760px) and (max-height:519px){main.dual-layout>section.panel-left,main.dual-layout>section.panel-right{max-height:70vh;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;margin:0;padding-bottom:24px}}
+
+/* Maintain SVG geometry and prevent narrow dual panels from squeezing the readouts. */
+@media screen and (min-width:760px){main.dual-layout>#tuner .tuner-display{min-width:0;padding:10px}main.dual-layout>#tuner .tuner-heading{display:grid;grid-template-columns:minmax(0,1fr)}main.dual-layout>#tuner .tuner-note-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}main.dual-layout>#tuner .tuner-note-pair .note{font-size:clamp(22px,3vw,36px);overflow-wrap:anywhere;white-space:normal}main.dual-layout>#tuner .tuner-reading{flex-wrap:wrap;gap:4px}main.dual-layout>#tuner .staff svg{display:block;width:100%;height:auto;aspect-ratio:320/220;max-width:320px;max-height:none}main.dual-layout>#tuner .integrated-lock svg{display:block;width:100%;height:auto;aspect-ratio:340/110;max-width:340px;max-height:none}}
