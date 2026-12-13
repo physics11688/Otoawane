@@ -72,3 +72,13 @@ nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}nav butto
 @keyframes tuner-lock-snap{0%{transform:scale(.84)}55%{transform:scale(1.09)}100%{transform:scale(1)}}
 @keyframes tuner-lock-rays{0%{opacity:0;transform:scale(.7)}45%{opacity:1}100%{opacity:.8;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){#tuner .lock-moving{transition:none}#tuner .tuner-display[data-pitch-state="center"] .lock-confirm,#tuner .tuner-display[data-pitch-state="center"] .lock-rays{animation:none}}
+
+/* Notation panel: high contrast, stable staff geometry and readable ledger lines. */
+#tuner .staff{margin:4px 0 8px;padding:0 2px;background:#080a09;border:1px solid #60543d;border-radius:11px;overflow:hidden}
+#tuner .staff svg{display:block;width:100%;height:auto;max-height:none;aspect-ratio:320/220}
+#tuner .staff svg path{fill:#f1e7d0}
+#tuner .staff svg text{font-family:system-ui,sans-serif}
+#tuner .staff svg ellipse,#tuner .staff svg line[stroke="#d4af57"]{fill:#ffe6a0;stroke:#ffe6a0}
+#tuner .tuner-display[data-pitch-state="center"] .staff svg ellipse,#tuner .tuner-display[data-pitch-state="center"] .staff svg line[stroke="#d4af57"]{fill:#b8ffd0;stroke:#b8ffd0}
+#tuner .tuner-display[data-pitch-state="center"] .staff{border-color:#54866a}
+#tuner .staff svg{max-width:440px;margin:auto}
