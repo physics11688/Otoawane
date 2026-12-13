@@ -1,14 +1,28 @@
 'use strict';
-if ('serviceWorker' in navigator && window.isSecureContext) {
-  let previous = navigator.serviceWorker.controller;
-  let reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (previous && !reloading) { reloading = true; location.reload(); }
-    previous = navigator.serviceWorker.controller;
+let registrationPromise=null,reloading=false;
+const supported='serviceWorker' in navigator&&window.isSecureContext;
+if(supported){
+  let previous=navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(previous&&!reloading){reloading=true;location.reload()}
+    previous=navigator.serviceWorker.controller;
   });
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).then(reg => reg.update()).catch(error => console.warn('Offline cache unavailable:', error));
+  const register=()=>registrationPromise??=(navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(e=>{registrationPromise=null;throw e}));
+  window.addEventListener('load',()=>register().then(reg=>reg.update()).catch(e=>console.warn('Offline cache unavailable:',e)));
+  const button=document.getElementById('reloadLatest');
+  if(button)button.addEventListener('click',async()=>{
+    button.disabled=true;button.textContent='更新を確認中…';
+    try{
+      const reg=await register();await reg.update();
+      const worker=reg.installing||reg.waiting;
+      if(worker){
+        button.textContent='新版を準備中…';
+        worker.addEventListener('statechange',()=>{if(worker.state==='redundant'&&!reloading){button.disabled=false;button.textContent='更新できませんでした'}});
+        if(worker.state==='redundant')throw Error('Update failed');
+      }else{button.disabled=false;button.textContent='最新版です';}
+    }catch(e){button.disabled=false;button.textContent='更新できませんでした';console.warn('Update check failed:',e)}
   });
+}else{
+  const button=document.getElementById('reloadLatest');
+  if(button)button.addEventListener('click',()=>location.reload());
 }
-
-const reloadButton=document.getElementById('reloadLatest');if(reloadButton)reloadButton.addEventListener('click',async()=>{reloadButton.disabled=true;reloadButton.textContent='更新中…';try{if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration('./');if(reg)await reg.unregister()}if('caches' in window){const keys=await caches.keys();await Promise.all(keys.filter(k=>k.startsWith('otoawane-')).map(k=>caches.delete(k)))}const url=new URL(location.href);url.searchParams.set('refresh',Date.now().toString());location.replace(url.href)}catch(e){reloadButton.disabled=false;reloadButton.textContent='更新できませんでした'}});
