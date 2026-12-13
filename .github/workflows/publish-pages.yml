@@ -18,6 +18,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/configure-pages@v5
       - name: Prepare static site
         run: |
@@ -60,6 +62,34 @@ jobs:
         timeout-minutes: 15
         continue-on-error: true
         run: python3 scripts/build_score_library.py _site/assets/score-library/library.json
+      - name: Prepare isolated tuner preview
+        run: |
+          git fetch --no-tags origin experiment/tuner-lock-feedback
+          mkdir -p _site/preview/lock
+          for file in index.html audio-check.html manifest.webmanifest; do
+            git show 448834e3b55d80edfb7d23da4448079d00ef6de6:$file > _site/preview/lock/$file
+          done
+          cp -r _site/css _site/js _site/assets _site/preview/lock/
+          for file in css/style.css js/app.js; do
+            git show 448834e3b55d80edfb7d23da4448079d00ef6de6:$file > _site/preview/lock/$file
+          done
+          # Do not register a preview service worker or clear production caches.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, json
+          root = Path('_site/preview/lock')
+          p = root / 'index.html'
+          s = p.read_text()
+          s = re.sub(r'<script\b[^>]*src=["\x27]js/pwa\.js[^"\x27]*["\x27][^>]*>\s*</script>', '', s)
+          s = s.replace('<header class="oto-header">', '<p style="text-align:center;font-size:12px;color:#d4af57">実験版 v75-lock1 · <a href="../../" style="color:inherit">通常版へ戻る</a></p><header class="oto-header">')
+          p.write_text(s)
+          m = root / 'manifest.webmanifest'
+          data = json.loads(m.read_text())
+          data.update(name='音あわ音 実験版', short_name='音あわ音 実験版')
+          m.write_text(json.dumps(data, ensure_ascii=False))
+          # Parent service worker can intercept navigation, but preview assets are
+          # outside its explicit cached asset list. No preview cache is installed.
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
