@@ -25,7 +25,7 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html audio-check.html manifest.webmanifest sw.js .nojekyll _site/
-          cp -r css js assets _site/
+          cp -r css js assets about _site/
       - name: Prepare lossless instrument recordings
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
