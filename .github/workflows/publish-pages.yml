@@ -67,11 +67,11 @@ jobs:
           git fetch --no-tags origin experiment/tuner-lock-feedback
           mkdir -p _site/preview/lock
           for file in index.html audio-check.html manifest.webmanifest; do
-            git show 448834e3b55d80edfb7d23da4448079d00ef6de6:$file > _site/preview/lock/$file
+            git show 395b88a354e85ccc9c4b018d8851e928387f67f6:$file > _site/preview/lock/$file
           done
           cp -r _site/css _site/js _site/assets _site/preview/lock/
           for file in css/style.css js/app.js; do
-            git show 448834e3b55d80edfb7d23da4448079d00ef6de6:$file > _site/preview/lock/$file
+            git show 395b88a354e85ccc9c4b018d8851e928387f67f6:$file > _site/preview/lock/$file
           done
           # Do not register a preview service worker or clear production caches.
           python3 - <<'PY'
@@ -81,7 +81,7 @@ jobs:
           p = root / 'index.html'
           s = p.read_text()
           s = re.sub(r'<script\b[^>]*src=["\x27]js/pwa\.js[^"\x27]*["\x27][^>]*>\s*</script>', '', s)
-          s = s.replace('<header class="oto-header">', '<p style="text-align:center;font-size:12px;color:#d4af57">実験版 v75-lock1 · <a href="../../" style="color:inherit">通常版へ戻る</a></p><header class="oto-header">')
+          s = s.replace('<header class="oto-header">', '<p style="text-align:center;font-size:12px;color:#d4af57">実験版 v75-lock2 · <a href="../../" style="color:inherit">通常版へ戻る</a></p><header class="oto-header">')
           p.write_text(s)
           m = root / 'manifest.webmanifest'
           data = json.loads(m.read_text())
