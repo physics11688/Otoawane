@@ -1,7 +1,7 @@
 'use strict';
-const CACHE = 'otoawane-v75-lock1';
+const CACHE = 'otoawane-v75-lock3';
 const PREFIX = 'otoawane-';
-const ASSETS = ['./','./index.html','./css/style.css?v=75-lock1','./js/app.js?v=75-lock1','./js/score.js?v=75-lock1','./assets/score-library/seed.json','./js/practice.js?v=75-lock1','./js/pwa.js?v=22.1','./assets/icon.png','./assets/icon-192.svg','./assets/wordmark.webp','./manifest.webmanifest'];
+const ASSETS = ['./','./index.html','./css/style.css?v=75-lock3','./js/app.js?v=75-lock3','./js/score.js?v=75-lock3','./assets/score-library/seed.json','./js/practice.js?v=75-lock3','./js/pwa.js?v=22.1','./assets/icon.png','./assets/icon-192.svg','./assets/wordmark.webp','./manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new Request(new URL(path, self.registration.scope), {cache:'reload'}))).then(() => self.skipWaiting())));
 });

@@ -482,7 +482,7 @@ function updateFollow(p,m,t,samples,db){
  lastFollowConfirmed=t;followCandidate=null;followHeld=false;playDrone(m);invalidateAnalysis();
 }
 $('drone').onclick=async()=>{if(droneOn){stopDrone();return}if(dronePending)return;const gen=++droneGeneration;dronePending=true;$('drone').disabled=true;let ok;try{const micJob=startMic();const outputJob=audio(true).catch(e=>{if(gen===droneGeneration)$('micError').textContent='基準音の再生：'+e.message;return null});const [captured,output]=await Promise.all([micJob,outputJob]);ok=captured&&!!output}finally{dronePending=false;$('drone').disabled=false}if(!ok||!stream||gen!==droneGeneration)return;droneOn=true;$('drone').textContent='基準音 ON';$('drone').classList.add('active');reacquire();};$('follow').onchange=()=>{ $('routeHeadphones').checked=$('metroHeadphones').checked=$('follow').checked;syncEcho();clearPitchEvidence();lastCleanListen=performance.now();if(droneOn)reacquire()};$('a4').onchange=()=>{ $('a4').value=a4();stableMidi=null;stableCount=0;invalidateAnalysis();if(lastPitch)showPitch(lastPitch,performance.now(),true);if(droneOn)reacquire()};$('instrument').onchange=()=>{analysisLive=null;$('toneInstrument').textContent=$('instrument').selectedOptions[0].textContent;history=[];spectralHistory=[];latestSpectrum=null;refreshReference();updateNotationLabels();updateDroneNote();if(lastPitch){drawStaff(null);showPitch(lastPitch,performance.now(),true)}else drawStaff(null)};
-function clearDisplay(){resetTunerView();if(staffMidi!==null)drawStaff(null);$('note').textContent='—';$('concertNote').textContent='—';$('pitchDesc').textContent='音を出すと測定します';$('cents').textContent='— cent';$('needle').style.opacity=0;setTunerMeter(null)}
+function clearDisplay(){resetTunerView();if(staffMidi!==null)drawStaff(null);$('note').textContent='—';$('concertNote').textContent='—';$('pitchDesc').textContent='音を出すと測定します';$('cents').textContent='— cent';setTunerMeter(null)}
 function instrumentKey(){const shift=instrumentShift();return ({2:'B♭管',14:'B♭管',9:'E♭管',21:'E♭管','-3':'E♭管',7:'F管',12:'1オクターブ移調','-12':'1オクターブ移調',0:'実音楽器'})[shift]||'移調楽器'}
 function updateNotationLabels(){const key=instrumentKey();$('noteMode').textContent='記譜音（'+key+'）';$('staffMode').textContent=key+'・記譜音'}
 function instrumentShift(){return Number($('instrument').selectedOptions[0]?.dataset.transpose||0)}
@@ -510,7 +510,7 @@ function setTunerMeter(c){
  // Hysteresis around the relaxed center zone prevents color flicker.
  const state=(v.state==='center'?abs<=10:abs<=8)?'center':c<0?'flat':'sharp';
  if(state!==v.state){v.state=state;$('tunerDisplay').dataset.pitchState=state;$('pitchState').textContent=({center:'適正範囲内',flat:'やや低い',sharp:'やや高い'})[state];$('tunerLockMessage').textContent=({center:'ぴったり！',flat:'もう少し高く',sharp:'もう少し低く'})[state]}
- if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('needle').style.left=(50+clamp(c,-50,50))+'%';$('tunerLockMoving').style.transform='translateX('+(state==='center'?0:clamp(c,-50,50)*1.65)+'px)'}
+ if(v.needle===null||Math.abs(c-v.needle)>=2){v.needle=c;$('tunerLockMoving').style.transform='translateX('+(state==='center'?0:clamp(c,-50,50)*2.84)+'px)'}
 }
 function showPitch(p,t=performance.now(),force=false){
  const pitch=midi(p.f);if(!Number.isFinite(pitch))return;
@@ -532,7 +532,7 @@ function showPitch(p,t=performance.now(),force=false){
   v.mean+=(pitch-v.mean)*(1-Math.exp(-dt/320));
  }
  const c=clamp(100*(v.mean-v.note),-50,50);
- if(fresh||t-v.meterAt>=100){v.meterAt=t;$('needle').style.opacity=1;setTunerMeter(c)}
+ if(fresh||t-v.meterAt>=100){v.meterAt=t;setTunerMeter(c)}
  if(fresh||t-v.textAt>=500){
   v.textAt=t;
   // Display in 5-cent steps, with extra hysteresis near step boundaries.

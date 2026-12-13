@@ -82,3 +82,10 @@ nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}nav butto
 #tuner .tuner-display[data-pitch-state="center"] .staff svg ellipse,#tuner .tuner-display[data-pitch-state="center"] .staff svg line[stroke="#d4af57"]{fill:#b8ffd0;stroke:#b8ffd0}
 #tuner .tuner-display[data-pitch-state="center"] .staff{border-color:#54866a}
 #tuner .staff svg{max-width:440px;margin:auto}
+
+/* Unified meter: the moving circle is the sole pitch indicator. */
+#tuner .integrated-lock{padding:0 0 5px;margin:3px 0 8px;background:transparent}
+#tuner .integrated-lock svg{height:auto;aspect-ratio:340/110;max-width:440px;overflow:visible}
+#tuner .integrated-lock .lock-confirm,#tuner .integrated-lock .lock-rays{transform-origin:170px 47px}
+#tuner .integrated-lock .lock-message{min-height:23px;line-height:23px}
+#tuner .tuner-display[data-pitch-state="center"] .integrated-lock .lock-zone{fill:#a0f2b9}
