@@ -89,3 +89,6 @@ nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}nav butto
 #tuner .integrated-lock .lock-confirm,#tuner .integrated-lock .lock-rays{transform-origin:170px 47px}
 #tuner .integrated-lock .lock-message{min-height:23px;line-height:23px}
 #tuner .tuner-display[data-pitch-state="center"] .integrated-lock .lock-zone{fill:#a0f2b9}
+
+/* Clear help affordance beside the original brand. */
+.oto-header{display:flex;align-items:center;justify-content:space-between;gap:10px}.oto-header .oto-home{flex:1;min-width:0;width:auto;text-decoration:none}.oto-header .oto-home h1{flex:1;min-width:0}.oto-header .oto-symbol{width:clamp(48px,16vw,100px);flex-shrink:0}.oto-help{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:44px;padding:7px 10px;border:1px solid #75613b;border-radius:10px;color:#ecd79e;font-size:12px;font-weight:700;white-space:nowrap;text-decoration:none}.oto-help:hover,.oto-help:active{background:#302719}.oto-home:focus-visible,.oto-help:focus-visible{outline:2px solid #d4af57;outline-offset:3px}@media(max-width:360px){.oto-header{gap:6px;padding:10px 8px}.oto-header .oto-home{gap:3px}.oto-help{padding:6px 7px;gap:3px}}
