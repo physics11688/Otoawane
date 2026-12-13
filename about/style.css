@@ -3,3 +3,6 @@
 
 /* Keep the first screen focused on a single launch action. */
 .top{justify-content:flex-start}.hero{padding-block:54px}.hero-copy h1{margin-bottom:18px}.hero-copy .lead{margin-bottom:22px}.hero-copy .hint{margin-bottom:8px}@media(max-width:800px){.hero{padding-block:32px;gap:24px}}@media(max-width:520px){.hero{padding-block:25px}.hero-copy h1{font-size:clamp(30px,9vw,38px);line-height:1.35;margin-bottom:15px}.hero-copy .lead{font-size:14px;line-height:1.75;margin-bottom:18px}.hero-copy .button{padding:12px 20px;min-height:48px}.hero-copy .hint{margin-top:9px;font-size:11px}.audio-link{font-size:13px}.top{padding-block:12px}}
+
+/* Give the brand the space freed by removing the duplicate header button. */
+.top{padding-block:18px}.top .brand{gap:13px;font-size:29px}.top .brand img{width:60px;height:60px;border-radius:14px}.top .brand small{font-size:12px;letter-spacing:.20em;margin-top:5px}@media(max-width:520px){.top{padding-block:15px}.top .brand{font-size:26px;gap:10px}.top .brand img{width:52px;height:52px;border-radius:12px}.top .brand small{font-size:11px;margin-top:4px}}
