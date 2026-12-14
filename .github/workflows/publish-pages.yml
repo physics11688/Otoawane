@@ -24,7 +24,7 @@ jobs:
       - name: Prepare static site
         run: |
           mkdir -p _site
-          cp index.html audio-check.html manifest.webmanifest sw.js .nojekyll _site/
+          cp index.html audio-check.html fft-benchmark.html manifest.webmanifest sw.js .nojekyll _site/
           cp -r css js assets about _site/
       - name: Prepare lossless instrument recordings
         run: |
