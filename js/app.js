@@ -181,6 +181,29 @@ function name(m){return spelledTunerNote(m).english}function a4(){return clamp(N
 // YIN difference function with cumulative mean normalization, threshold and interpolation.
 function yin(samples,sr,minHz=30){const half=Math.floor(samples.length/2),lo=Math.max(2,Math.floor(sr/4200)),hi=Math.min(half-2,Math.floor(sr/minHz));let sum=0;const d=new Float64Array(hi+2);d[0]=1;let tau=-1;for(let t=1;t<=hi+1;t++){let v2=0;for(let j=0;j<half;j++){const v=samples[j]-samples[j+t];v2+=v*v}sum+=v2;d[t]=sum?v2*t/sum:1;if(t>=lo+1&&d[t-1]<.15&&d[t]>=d[t-1]){tau=t-1;break}}if(tau<0)return null;const l=d[tau-1],c=d[tau],r=d[tau+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;return {f:sr/(tau+shift),confidence:clamp(1-c,0,1)}}
 // A longer period needs spectral evidence, not just a smaller interpolation residual.
+// Optional SIMD butterfly kernel. Synchronous setup; fallback is always available.
+function pitchSIMD(){
+ if(pitchSIMD.ready!==undefined)return pitchSIMD.ready;
+ try{
+  const bytes=new Uint8Array([0,97,115,109,1,0,0,0,1,9,1,96,5,127,127,127,127,127,0,3,2,1,0,5,3,1,0,8,7,16,2,6,109,101,109,111,114,121,2,0,3,102,102,116,0,0,10,200,2,1,197,2,2,7,127,6,123,65,4,33,5,2,64,3,64,32,5,32,4,75,13,1,32,5,65,1,118,33,6,65,0,33,7,2,64,3,64,32,7,32,4,79,13,1,65,0,33,8,2,64,3,64,32,8,32,6,79,13,1,32,7,32,8,106,33,9,32,9,32,6,106,33,10,32,6,65,2,107,32,8,106,33,11,32,2,32,11,65,3,116,106,253,0,4,0,33,12,32,3,32,11,65,3,116,106,253,0,4,0,33,13,32,0,32,10,65,3,116,106,253,0,4,0,33,14,32,1,32,10,65,3,116,106,253,0,4,0,33,15,32,14,32,12,253,242,1,32,15,32,13,253,242,1,253,241,1,33,16,32,14,32,13,253,242,1,32,15,32,12,253,242,1,253,240,1,33,17,32,0,32,10,65,3,116,106,32,0,32,9,65,3,116,106,253,0,4,0,32,16,253,241,1,253,11,4,0,32,0,32,9,65,3,116,106,32,0,32,9,65,3,116,106,253,0,4,0,32,16,253,240,1,253,11,4,0,32,1,32,10,65,3,116,106,32,1,32,9,65,3,116,106,253,0,4,0,32,17,253,241,1,253,11,4,0,32,1,32,9,65,3,116,106,32,1,32,9,65,3,116,106,253,0,4,0,32,17,253,240,1,253,11,4,0,32,8,65,2,106,33,8,12,0,11,11,32,7,32,5,106,33,7,12,0,11,11,32,5,65,1,116,33,5,12,0,11,11,11]);
+  if(typeof WebAssembly==='undefined'||!WebAssembly.validate(bytes))return pitchSIMD.ready=null;
+  return pitchSIMD.ready=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+ }catch{return pitchSIMD.ready=null}
+}
+function pitchSIMDButterflies(plan){
+ const wasm=pitchSIMD();if(!wasm)return false;
+ const {m,re,im,cos,sin}=plan;
+ if(m<2)return false;
+ try{
+  const size=4*m*8,mem=wasm.memory;
+  if(mem.buffer.byteLength<size)mem.grow(Math.ceil((size-mem.buffer.byteLength)/65536));
+  const r=new Float64Array(mem.buffer,0,m),q=new Float64Array(mem.buffer,m*8,m),c=new Float64Array(mem.buffer,m*16,m),s=new Float64Array(mem.buffer,m*24,m);
+  r.set(re);q.set(im);
+  for(let i=0;i<m;i+=2){const a=r[i],b=r[i+1],x=q[i],y=q[i+1];r[i]=a+b;r[i+1]=a-b;q[i]=x+y;q[i+1]=x-y}
+  if(pitchSIMDButterflies.lastPlan!==plan){for(let len=4;len<=m;len*=2){const half=len/2,stride=2*m/len;for(let j=0;j<half;j++){c[half-2+j]=cos[j*stride];s[half-2+j]=sin[j*stride]}}pitchSIMDButterflies.lastPlan=plan}
+  wasm.fft(0,m*8,m*16,m*24,m);re.set(r);im.set(q);return true;
+ }catch{pitchSIMD.ready=null;return false}
+}
 function pitchFFTPlan(n,length){
  const cache=pitchFFTPlan.cache??=new Map(),key=n+'/'+length;
  if(cache.has(key))return cache.get(key);
@@ -193,11 +216,11 @@ function pitchFFTPlan(n,length){
  cache.set(key,plan);return plan;
 }
 function pitchSpectrum(x,rate){
- const n=2**Math.ceil(Math.log2(x.length*2)),{m,rev,cos,sin,win,re,im,mag}=pitchFFTPlan(n,x.length);
+ const n=2**Math.ceil(Math.log2(x.length*2)),plan=pitchFFTPlan(n,x.length),{m,rev,cos,sin,win,re,im,mag}=plan;
  re.fill(0);im.fill(0);
  // Pack even and odd real samples into one half-size complex FFT.
  for(let i=0;i<x.length;i+=2){const j=rev[i/2];re[j]=x[i]*win[i];if(i+1<x.length)im[j]=x[i+1]*win[i+1]}
- for(let len=2;len<=m;len*=2){const half=len/2,stride=n/len;for(let i=0;i<m;i+=len){for(let j=0;j<half;j++){const a=i+j,b=a+half,k=j*stride,ar=cos[k],ai=sin[k],vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi}}}
+ if(!pitchSIMDButterflies(plan))for(let len=2;len<=m;len*=2){const half=len/2,stride=n/len;for(let i=0;i<m;i+=len){for(let j=0;j<half;j++){const a=i+j,b=a+half,k=j*stride,ar=cos[k],ai=sin[k],vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi}}}
  let peak=0;mag[0]=0;
  for(let k=1;k<m;k++){const j=m-k,er=(re[k]+re[j])*.5,ei=(im[k]-im[j])*.5,orr=(im[k]+im[j])*.5,oi=(re[j]-re[k])*.5;
  const r=er+cos[k]*orr-sin[k]*oi,v=ei+cos[k]*oi+sin[k]*orr;mag[k]=Math.sqrt(r*r+v*v);peak=Math.max(peak,mag[k])}

@@ -11,8 +11,9 @@ function referenceSpectrum(x,rate){
 }
 
 const app=fs.readFileSync('js/app.js','utf8');
-const fast=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchFFTPlan('),app.indexOf('// Pitch candidates'))+';return pitchSpectrum')();
+const engine=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSIMD('),app.indexOf('// Pitch candidates'))+';return {pitchSpectrum,pitchSIMD}')();
+const fast=engine.pitchSpectrum;const wasm=engine.pitchSIMD();assert(wasm,'SIMD module must validate in benchmark');
 const inputs=[];for(const sr of [44100,48000])for(const n of [2048,3528,3840,7056,7680,8192])for(const hz of [32.7,65.4,146.8,261.63,442,932.3,1760,2500])inputs.push([Float32Array.from({length:n},(_,i)=>Math.sin(2*Math.PI*hz*i/sr)+.28*Math.sin(4*Math.PI*hz*i/sr)+.4*Math.sin(6*Math.PI*hz*i/sr)),sr]);
 let maxHz=0,maxRel=0;for(const [x,sr] of inputs){const a=referenceSpectrum(x,sr),b=fast(x,sr);assert.equal(a.peaks.length,b.peaks.length);a.peaks.forEach((p,i)=>{maxHz=Math.max(maxHz,Math.abs(p.f-b.peaks[i].f));maxRel=Math.max(maxRel,Math.abs(p.a-b.peaks[i].a)/a.peak)})}assert(maxHz<1e-6&&maxRel<1e-9);
 function time(fn){for(const x of inputs)fn(...x);const t=performance.now();for(let i=0;i<5;i++)for(const x of inputs)fn(...x);return performance.now()-t}
-const originalMs=time(referenceSpectrum),optimizedMs=time(fast);console.log(JSON.stringify({cases:inputs.length,maxHz,maxRel,originalMs,optimizedMs,speedup:originalMs/optimizedMs}));
+const originalMs=time(referenceSpectrum),simdMs=time(fast);engine.pitchSIMD.ready=null;const optimizedMs=time(fast);console.log(JSON.stringify({cases:inputs.length,maxHz,maxRel,originalMs,optimizedMs,speedup:originalMs/optimizedMs,simdMs,simdSpeedup:optimizedMs/simdMs}));
