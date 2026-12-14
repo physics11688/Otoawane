@@ -413,7 +413,13 @@ function adaptiveTracker(mode){
  const ok=p=>p&&p.confidence>=.68,near=(p,q)=>ok(p)&&ok(q)&&Math.abs(Math.log2(p.f/q.f))<.025;
  const midi=p=>Math.round(69+12*Math.log2(p.f/440));
  return z=>{
-  if(z.level<-76){last=null;pending=null;count=0;return null}
+  if(z.level<-76){
+   // Allow one measured release frame, never a held/stale pitch, after a confirmed clarinet note.
+   if(mode==='clarinet-fast'&&last!==null&&empty===0&&z.level>=-86&&ok(z.p)&&z.p.confidence>=.80&&midi(z.p)===last&&[z.b,z.c,z.d,z.q].some(v=>near(z.p,v)&&midi(v)===last)){
+    empty=1;pending=null;count=0;return z.p;
+   }
+   last=null;pending=null;count=0;empty=0;return null;
+  }
   const {p,q,a,b,c,d,e}=z;
   if(mode==='short40')return ok(e)?e:a;
   if(mode==='mid80')return ok(c)?c:b;
