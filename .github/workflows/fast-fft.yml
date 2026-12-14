@@ -13,3 +13,28 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python3 scripts/prepare_clarinet_test.py
       - run: node scripts/test_fft_recordings.cjs
+      - run: node scripts/test_clarinet_recordings.cjs
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for f in js/*.js sw.js scripts/*.cjs scripts/*.mjs; do node --check "$f" || exit 1; done
+      - run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - uses: actions/cache@v4
+        with:
+          path: _pitch_test/expanded
+          key: iowa-expanded-pitch-v1
+      - run: test -f _pitch_test/expanded/manifest.json || python3 scripts/prepare_expanded_pitch_test.py
+      - run: python3 scripts/prepare_continuous_tuner.py
+      - run: node scripts/test_integrated_tuner.cjs
+      - run: node scripts/test_all_instruments_robustness.cjs
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fft-regression-reports
+          path: |
+            integrated-report.json
+            robust-report.json
