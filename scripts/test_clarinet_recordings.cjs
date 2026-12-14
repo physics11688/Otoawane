@@ -3,8 +3,11 @@ const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchS
 const api=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(start,end)+';return {detectPitch,livePitch,resetLivePitch}')();
 const detect=api.detectPitch;
 const dir='_pitch_test/iowa',rows=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));
+const exclusions=JSON.parse(fs.readFileSync(path.join(__dirname,'clarinet_test_exclusions.json'),'utf8'));
+const excluded=new Set(exclusions.map(row=>row.note+':'+row.midi));
 const legacy={correct:0,wrong:0,missing:0};const totals={files:0,correct:0,wrong:0,missing:0,octave:0,thirdHarmonic:0,frames:0},baseline={correct:0,wrong:0,missing:0};
 for(const row of rows){
+ if(excluded.has(row.note+':'+row.midi)){console.log('CLARINET_EXCLUDED '+JSON.stringify({note:row.note,file:row.file,midi:row.midi,reason:exclusions.find(x=>x.note===row.note&&x.midi===row.midi).reason}));continue;}
  api.resetLivePitch();
  const data=cp.execFileSync('ffmpeg',['-nostdin','-v','error','-i',path.join(dir,row.file),'-ac','1','-ar','48000','-f','f32le','pipe:1'],{maxBuffer:32*1024*1024}),x=new Float32Array(data.buffer,data.byteOffset,Math.floor(data.byteLength/4));
  let peak=0;for(const v of x)peak=Math.max(peak,Math.abs(v));const counts={correct:0,wrong:0,missing:0,octave:0,thirdHarmonic:0},errors={};

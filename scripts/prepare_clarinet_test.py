@@ -9,6 +9,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 p = Links()
 p.feed(fetch(PAGE).decode("utf-8", errors="replace"))
 notes = {"C":0,"Db":1,"D":2,"Eb":3,"E":4,"F":5,"Gb":6,"G":7,"Ab":8,"A":9,"Bb":10,"B":11}
+exclusions = json.loads(Path(__file__).with_name("clarinet_test_exclusions.json").read_text(encoding="utf8"))
+excluded = {(row["note"], row["midi"]) for row in exclusions}
 entries = {}
 for href in p.links:
     url = urllib.parse.urljoin(PAGE, href.replace(" ", "%20"))
@@ -18,6 +20,9 @@ for href in p.links:
     note, octave = m.group(1), int(m.group(2))
     if note not in notes: continue
     midi = (octave+1)*12+notes[note]
+    if (note+str(octave), midi) in excluded:
+        print("Excluded unreliable reference:", name, flush=True)
+        continue
     entries[midi] = dict(note=note+str(octave), midi=midi, file=name, url=url)
 def download(row):
     data=fetch(row["url"])
