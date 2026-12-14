@@ -1,0 +1,18 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+function referenceSpectrum(x,rate){
+ const n=2**Math.ceil(Math.log2(x.length*2)),re=new Float64Array(n),im=new Float64Array(n);
+ for(let i=0;i<x.length;i++)re[i]=x[i]*(.5-.5*Math.cos(2*Math.PI*i/(x.length-1)));
+ for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){const q=re[i];re[i]=re[j];re[j]=q}}
+ for(let len=2;len<=n;len*=2){const half=len/2,angle=-2*Math.PI/len,wr=Math.cos(angle),wi=Math.sin(angle);for(let i=0;i<n;i+=len){let ar=1,ai=0;for(let j=0;j<half;j++){const a=i+j,b=a+half,vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi;const next=ar*wr-ai*wi;ai=ar*wi+ai*wr;ar=next}}}
+ const mag=new Float64Array(n/2);let peak=0;for(let i=1;i<mag.length;i++){mag[i]=Math.hypot(re[i],im[i]);peak=Math.max(peak,mag[i])}
+ const peaks=[];for(let i=2;i<mag.length-1;i++)if(mag[i]>peak*.012&&mag[i]>=mag[i-1]&&mag[i]>mag[i+1]){const l=mag[i-1],c=mag[i],r=mag[i+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;peaks.push({f:(i+shift)*rate/n,a:c})}
+ return {peaks,peak,width:rate/x.length};
+}
+
+const app=fs.readFileSync('js/app.js','utf8');
+const fast=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchFFTPlan('),app.indexOf('// Pitch candidates'))+';return pitchSpectrum')();
+const inputs=[];for(const sr of [44100,48000])for(const n of [2048,3528,3840,7056,7680,8192])for(const hz of [32.7,65.4,146.8,261.63,442,932.3,1760,2500])inputs.push([Float32Array.from({length:n},(_,i)=>Math.sin(2*Math.PI*hz*i/sr)+.28*Math.sin(4*Math.PI*hz*i/sr)+.4*Math.sin(6*Math.PI*hz*i/sr)),sr]);
+let maxHz=0,maxRel=0;for(const [x,sr] of inputs){const a=referenceSpectrum(x,sr),b=fast(x,sr);assert.equal(a.peaks.length,b.peaks.length);a.peaks.forEach((p,i)=>{maxHz=Math.max(maxHz,Math.abs(p.f-b.peaks[i].f));maxRel=Math.max(maxRel,Math.abs(p.a-b.peaks[i].a)/a.peak)})}assert(maxHz<1e-6&&maxRel<1e-9);
+function time(fn){for(const x of inputs)fn(...x);const t=performance.now();for(let i=0;i<5;i++)for(const x of inputs)fn(...x);return performance.now()-t}
+const originalMs=time(referenceSpectrum),optimizedMs=time(fast);console.log(JSON.stringify({cases:inputs.length,maxHz,maxRel,originalMs,optimizedMs,speedup:originalMs/optimizedMs}));

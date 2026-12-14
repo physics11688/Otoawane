@@ -181,12 +181,26 @@ function name(m){return spelledTunerNote(m).english}function a4(){return clamp(N
 // YIN difference function with cumulative mean normalization, threshold and interpolation.
 function yin(samples,sr,minHz=30){const half=Math.floor(samples.length/2),lo=Math.max(2,Math.floor(sr/4200)),hi=Math.min(half-2,Math.floor(sr/minHz));let sum=0;const d=new Float64Array(hi+2);d[0]=1;let tau=-1;for(let t=1;t<=hi+1;t++){let v2=0;for(let j=0;j<half;j++){const v=samples[j]-samples[j+t];v2+=v*v}sum+=v2;d[t]=sum?v2*t/sum:1;if(t>=lo+1&&d[t-1]<.15&&d[t]>=d[t-1]){tau=t-1;break}}if(tau<0)return null;const l=d[tau-1],c=d[tau],r=d[tau+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;return {f:sr/(tau+shift),confidence:clamp(1-c,0,1)}}
 // A longer period needs spectral evidence, not just a smaller interpolation residual.
+function pitchFFTPlan(n,length){
+ const cache=pitchFFTPlan.cache??=new Map(),key=n+'/'+length;
+ if(cache.has(key))return cache.get(key);
+ const m=n/2,rev=new Uint32Array(m),cos=new Float64Array(m),sin=new Float64Array(m),win=new Float64Array(length);
+ for(let i=1,j=0;i<m;i++){let bit=m>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;rev[i]=j}
+ for(let i=0;i<m;i++){cos[i]=Math.cos(-2*Math.PI*i/n);sin[i]=Math.sin(-2*Math.PI*i/n)}
+ for(let i=0;i<length;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/(length-1));
+ const plan={m,rev,cos,sin,win,re:new Float64Array(m),im:new Float64Array(m),mag:new Float64Array(m)};
+ if(cache.size>=16)cache.delete(cache.keys().next().value);
+ cache.set(key,plan);return plan;
+}
 function pitchSpectrum(x,rate){
- const n=2**Math.ceil(Math.log2(x.length*2)),re=new Float64Array(n),im=new Float64Array(n);
- for(let i=0;i<x.length;i++)re[i]=x[i]*(.5-.5*Math.cos(2*Math.PI*i/(x.length-1)));
- for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){const q=re[i];re[i]=re[j];re[j]=q}}
- for(let len=2;len<=n;len*=2){const half=len/2,angle=-2*Math.PI/len,wr=Math.cos(angle),wi=Math.sin(angle);for(let i=0;i<n;i+=len){let ar=1,ai=0;for(let j=0;j<half;j++){const a=i+j,b=a+half,vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi;const next=ar*wr-ai*wi;ai=ar*wi+ai*wr;ar=next}}}
- const mag=new Float64Array(n/2);let peak=0;for(let i=1;i<mag.length;i++){mag[i]=Math.hypot(re[i],im[i]);peak=Math.max(peak,mag[i])}
+ const n=2**Math.ceil(Math.log2(x.length*2)),{m,rev,cos,sin,win,re,im,mag}=pitchFFTPlan(n,x.length);
+ re.fill(0);im.fill(0);
+ // Pack even and odd real samples into one half-size complex FFT.
+ for(let i=0;i<x.length;i+=2){const j=rev[i/2];re[j]=x[i]*win[i];if(i+1<x.length)im[j]=x[i+1]*win[i+1]}
+ for(let len=2;len<=m;len*=2){const half=len/2,stride=n/len;for(let i=0;i<m;i+=len){for(let j=0;j<half;j++){const a=i+j,b=a+half,k=j*stride,ar=cos[k],ai=sin[k],vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi}}}
+ let peak=0;mag[0]=0;
+ for(let k=1;k<m;k++){const j=m-k,er=(re[k]+re[j])*.5,ei=(im[k]-im[j])*.5,orr=(im[k]+im[j])*.5,oi=(re[j]-re[k])*.5;
+ const r=er+cos[k]*orr-sin[k]*oi,v=ei+cos[k]*oi+sin[k]*orr;mag[k]=Math.sqrt(r*r+v*v);peak=Math.max(peak,mag[k])}
  const peaks=[];for(let i=2;i<mag.length-1;i++)if(mag[i]>peak*.012&&mag[i]>=mag[i-1]&&mag[i]>mag[i+1]){const l=mag[i-1],c=mag[i],r=mag[i+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;peaks.push({f:(i+shift)*rate/n,a:c})}
  return {peaks,peak,width:rate/x.length};
 }

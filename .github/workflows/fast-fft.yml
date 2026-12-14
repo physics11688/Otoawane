@@ -1,0 +1,11 @@
+name: FFT experiment benchmark
+on:
+  push:
+    branches: [experiment/fast-fft]
+  workflow_dispatch:
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/test_fast_fft.cjs
