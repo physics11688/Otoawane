@@ -1,6 +1,6 @@
 const fs=require('node:fs'),cp=require('node:child_process'),{performance}=require('node:perf_hooks');
 const app=fs.readFileSync('js/app.js','utf8');
-const api=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSpectrum('),app.indexOf('function syncEcho('))+';return {detectPitch,tunerPeriod,adaptiveCandidates,adaptiveTracker,livePitch,resetLivePitch}')();
+const api=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSIMD('),app.indexOf('function syncEcho('))+';return {detectPitch,tunerPeriod,adaptiveCandidates,adaptiveTracker,livePitch,resetLivePitch}')();
 const valid=p=>p&&p.confidence>=.68,near=(a,b)=>valid(a)&&valid(b)&&Math.abs(Math.log2(a.f/b.f))<.025,note=p=>valid(p)?Math.round(69+12*Math.log2(p.f/440)):null;
 function tracker(mode){let last=null,pending=null,count=0,absent=0;return (p,q)=>{
  if(mode==='current')return p;

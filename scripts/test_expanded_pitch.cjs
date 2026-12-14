@@ -1,5 +1,5 @@
 const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
-const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSpectrum('),end=app.indexOf('function syncEcho(',start);
+const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSIMD('),end=app.indexOf('function syncEcho(',start);
 const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(start,end)+';return detectPitch')();
 const dir='_pitch_test/expanded',rows=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));
 // Exclude only the previously identified Iowa ff Eb1 tuba recording from scoring.

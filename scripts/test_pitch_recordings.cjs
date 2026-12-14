@@ -1,6 +1,6 @@
 // Run against the licensed, labelled real recordings generated for GitHub Pages.
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
-const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSpectrum('),end=app.indexOf('function syncEcho(',start);
+const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSIMD('),end=app.indexOf('function syncEcho(',start);
 const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(start,end)+';return detectPitch')();
 let total=0,correct=0,wrong=0,missing=0,files=0;
 for(const source of ['tinysol','goodsounds']){

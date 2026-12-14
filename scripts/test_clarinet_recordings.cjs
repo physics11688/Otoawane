@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
-const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSpectrum('),end=app.indexOf('function syncEcho(',start);
+const app=fs.readFileSync('js/app.js','utf8'),start=app.indexOf('function pitchSIMD('),end=app.indexOf('function syncEcho(',start);
 const api=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(start,end)+';return {detectPitch,livePitch,resetLivePitch}')();
 const detect=api.detectPitch;
 const dir='_pitch_test/iowa',rows=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'),'utf8'));
