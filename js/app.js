@@ -200,9 +200,9 @@ function pitchSIMDButterflies(plan){
   const r=new Float64Array(mem.buffer,0,m),q=new Float64Array(mem.buffer,m*8,m),c=new Float64Array(mem.buffer,m*16,m),s=new Float64Array(mem.buffer,m*24,m);
   r.set(re);q.set(im);
   for(let i=0;i<m;i+=2){const a=r[i],b=r[i+1],x=q[i],y=q[i+1];r[i]=a+b;r[i+1]=a-b;q[i]=x+y;q[i+1]=x-y}
-  if(pitchSIMDButterflies.lastPlan!==plan){for(let len=4;len<=m;len*=2){const half=len/2,stride=2*m/len;for(let j=0;j<half;j++){c[half-2+j]=cos[j*stride];s[half-2+j]=sin[j*stride]}}pitchSIMDButterflies.lastPlan=plan}
+  if(pitchSIMDButterflies.lastSize!==m||pitchSIMDButterflies.lastMemory!==mem){for(let len=4;len<=m;len*=2){const half=len/2,stride=2*m/len;for(let j=0;j<half;j++){c[half-2+j]=cos[j*stride];s[half-2+j]=sin[j*stride]}}pitchSIMDButterflies.lastSize=m;pitchSIMDButterflies.lastMemory=mem}
   wasm.fft(0,m*8,m*16,m*24,m);re.set(r);im.set(q);return true;
- }catch{pitchSIMD.ready=null;return false}
+ }catch{pitchSIMD.ready=null;pitchSIMDButterflies.lastMemory=null;return false}
 }
 function pitchFFTPlan(n,length){
  const cache=pitchFFTPlan.cache??=new Map(),key=n+'/'+length;
@@ -216,6 +216,7 @@ function pitchFFTPlan(n,length){
  cache.set(key,plan);return plan;
 }
 function pitchSpectrum(x,rate){
+ if(x.length<2||!Number.isFinite(rate)||rate<=0)return {peaks:[],peak:0,width:x.length?rate/x.length:0};
  const n=2**Math.ceil(Math.log2(x.length*2)),plan=pitchFFTPlan(n,x.length),{m,rev,cos,sin,win,re,im,mag}=plan;
  re.fill(0);im.fill(0);
  // Pack even and odd real samples into one half-size complex FFT.
