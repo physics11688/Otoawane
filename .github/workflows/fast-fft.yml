@@ -9,3 +9,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node scripts/test_fast_fft.cjs
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python3 scripts/prepare_clarinet_test.py
+      - run: node scripts/test_fft_recordings.cjs
