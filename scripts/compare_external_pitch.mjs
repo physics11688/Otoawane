@@ -6,7 +6,7 @@ import {PitchDetector} from 'pitchy';
 import Pitchfinder from 'pitchfinder';
 
 const app=fs.readFileSync('js/app.js','utf8');
-const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSpectrum('),app.indexOf('function syncEcho('))+';return detectPitch')();
+const detect=new Function('const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));'+app.slice(app.indexOf('function pitchSIMD('),app.indexOf('function syncEcho('))+';return detectPitch')();
 const sr=48000,N=8192,mpm=PitchDetector.forFloat32Array(N),yin=Pitchfinder.YIN({sampleRate:sr});
 function swipeHz(v){return typeof v==='number'?v:Array.isArray(v)?v[0]:v?.freq??v?.frequency??v?.pitch??v?.f0??v?.hz??v?.f}
 const modes={
