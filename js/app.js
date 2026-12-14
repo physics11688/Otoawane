@@ -424,13 +424,15 @@ function adaptiveTracker(mode){
   clusters.sort((a,b)=>b.weight-a.weight);let g=clusters[0];
   const fresh=near(e,a)||near(e,c)||near(a,c);
   const recent=ok(e)?e:a;
-  if(mode==='fast'&&fresh&&ok(recent)){const h=clusters.find(g=>near(g.p,recent));if(h&&h.weight>=4)g=h}
+  if((mode==='fast'||mode==='clarinet-fast')&&fresh&&ok(recent)){const h=clusters.find(g=>near(g.p,recent));if(h&&h.weight>=4)g=h}
   if(mode==='stable'&&last!==null){const h=clusters.find(g=>midi(g.p)===last);if(h&&h.weight>=g.weight-1.5&&!fresh)g=h}
   const chosen=g.items.find(v=>v.p===e)?.p||g.items.find(v=>v.p===c)?.p||g.p,m=midi(chosen);
   if(last===m){pending=null;count=0;return chosen}
+  // On initial clarinet lock, accept independent long/mid-window consensus even if the short window is weak.
+  if(mode==='clarinet-fast'&&last===null&&g.weight>=5&&near(chosen,p)&&near(chosen,q)&&near(chosen,c)){last=m;pending=null;count=0;return chosen}
   const octave=last!==null&&Math.abs(m-last)===12;
   const shortAgreement=near(chosen,e)&&(near(chosen,a)||near(chosen,c));
-  if(mode==='fast'&&shortAgreement&&g.weight>=5){last=m;pending=null;count=0;return chosen}
+  if((mode==='fast'||mode==='clarinet-fast')&&shortAgreement&&g.weight>=5){last=m;pending=null;count=0;return chosen}
   if(!octave&&g.weight>=5&&shortAgreement){last=m;pending=null;count=0;return chosen}
   if(octave&&shortAgreement&&near(chosen,b)&&g.weight>=7){last=m;pending=null;count=0;return chosen}
   if(pending===m)count++;else{pending=m;count=1}
@@ -450,7 +452,7 @@ function resetLivePitch(){livePitchTracker=null;livePitchKey='';livePitchTime=-I
 function livePitch(buffer,sr,shortOnly,instrument,t){
  if(shortOnly||(!adaptiveInstruments.has(instrument)&&instrument!=='tuba')){resetLivePitch();return baselinePitch(buffer,sr,shortOnly,instrument)}
  const key=instrument+'/'+sr;
- if(key!==livePitchKey||t-livePitchTime>250){livePitchTracker=adaptiveTracker(instrument==='flute'?'stable':'fast');livePitchKey=key}
+ if(key!==livePitchKey||t-livePitchTime>250){livePitchTracker=adaptiveTracker(instrument==='flute'?'stable':instrument==='bb-clarinet'?'clarinet-fast':'fast');livePitchKey=key}
  livePitchTime=t;
  if(instrument==='tuba'){
   // No redundant 149/149/120/170 ms calculations: retain existing detector;
