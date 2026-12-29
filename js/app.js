@@ -190,18 +190,28 @@ function pitchSIMD(){
   return pitchSIMD.ready=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
  }catch{return pitchSIMD.ready=null}
 }
-function pitchSIMDButterflies(plan){
+// The FFT is padded to >= 2*x.length. Bit reversal puts the padded
+// half in odd slots, so stage one is just a duplication (u+0,u-0).
+function packPitchStage(plan,x,r,q){
+ const {rev,win}=plan;
+ r.fill(0);q.fill(0);
+ for(let i=0;i<x.length;i+=2){
+  const j=rev[i/2];
+  r[j]=r[j+1]=x[i]*win[i];
+  if(i+1<x.length)q[j]=q[j+1]=x[i+1]*win[i+1];
+ }
+}
+function pitchSIMDButterflies(plan,x){
  const wasm=pitchSIMD();if(!wasm)return false;
- const {m,re,im,cos,sin}=plan;
+ const {m,cos,sin}=plan;
  if(m<2)return false;
  try{
   const size=4*m*8,mem=wasm.memory;
   if(mem.buffer.byteLength<size)mem.grow(Math.ceil((size-mem.buffer.byteLength)/65536));
   const r=new Float64Array(mem.buffer,0,m),q=new Float64Array(mem.buffer,m*8,m),c=new Float64Array(mem.buffer,m*16,m),s=new Float64Array(mem.buffer,m*24,m);
-  r.set(re);q.set(im);
-  for(let i=0;i<m;i+=2){const a=r[i],b=r[i+1],x=q[i],y=q[i+1];r[i]=a+b;r[i+1]=a-b;q[i]=x+y;q[i+1]=x-y}
+  packPitchStage(plan,x,r,q);
   if(pitchSIMDButterflies.lastSize!==m||pitchSIMDButterflies.lastMemory!==mem){for(let len=4;len<=m;len*=2){const half=len/2,stride=2*m/len;for(let j=0;j<half;j++){c[half-2+j]=cos[j*stride];s[half-2+j]=sin[j*stride]}}pitchSIMDButterflies.lastSize=m;pitchSIMDButterflies.lastMemory=mem}
-  wasm.fft(0,m*8,m*16,m*24,m);re.set(r);im.set(q);return true;
+  wasm.fft(0,m*8,m*16,m*24,m);return {re:r,im:q};
  }catch{pitchSIMD.ready=null;pitchSIMDButterflies.lastMemory=null;return false}
 }
 function pitchFFTPlan(n,length){
@@ -217,11 +227,13 @@ function pitchFFTPlan(n,length){
 }
 function pitchSpectrum(x,rate){
  if(x.length<2||!Number.isFinite(rate)||rate<=0)return {peaks:[],peak:0,width:x.length?rate/x.length:0};
- const n=2**Math.ceil(Math.log2(x.length*2)),plan=pitchFFTPlan(n,x.length),{m,rev,cos,sin,win,re,im,mag}=plan;
- re.fill(0);im.fill(0);
- // Pack even and odd real samples into one half-size complex FFT.
- for(let i=0;i<x.length;i+=2){const j=rev[i/2];re[j]=x[i]*win[i];if(i+1<x.length)im[j]=x[i+1]*win[i+1]}
- if(!pitchSIMDButterflies(plan))for(let len=2;len<=m;len*=2){const half=len/2,stride=n/len;for(let i=0;i<m;i+=len){for(let j=0;j<half;j++){const a=i+j,b=a+half,k=j*stride,ar=cos[k],ai=sin[k],vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi}}}
+ const n=2**Math.ceil(Math.log2(x.length*2)),plan=pitchFFTPlan(n,x.length),{m,cos,sin,mag}=plan;
+ // Consume SIMD views synchronously before the next call reuses memory.
+ const simd=pitchSIMDButterflies(plan,x),{re,im}=simd||plan;
+ if(!simd){
+  packPitchStage(plan,x,re,im);
+  for(let len=4;len<=m;len*=2){const half=len/2,stride=n/len;for(let i=0;i<m;i+=len){for(let j=0;j<half;j++){const a=i+j,b=a+half,k=j*stride,ar=cos[k],ai=sin[k],vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi}}}
+ }
  let peak=0;mag[0]=0;
  for(let k=1;k<m;k++){const j=m-k,er=(re[k]+re[j])*.5,ei=(im[k]-im[j])*.5,orr=(im[k]+im[j])*.5,oi=(re[j]-re[k])*.5;
  const r=er+cos[k]*orr-sin[k]*oi,v=ei+cos[k]*oi+sin[k]*orr;mag[k]=Math.sqrt(r*r+v*v);peak=Math.max(peak,mag[k])}
@@ -230,12 +242,26 @@ function pitchSpectrum(x,rate){
 }
 // Pitch candidates come from the observed partials; score their harmonic fit
 // and normalized time-domain periodicity independently. No fixed note/octave bias.
+// Compare against all earlier peaks (including rejected ones). Once 18
+// survive, neither weaker peaks nor their order can change the result.
+function selectPitchPeaks(sorted,width){
+ sorted.sort((a,b)=>b.a-a.a);
+ const kept=[];
+ outer:for(let i=0;i<sorted.length;i++){
+  const p=sorted[i];
+  for(let j=0;j<i&&sorted[j].a>p.a*5;j++)
+   if(Math.abs(p.f-sorted[j].f)<width*3.2)continue outer;
+  kept.push(p);
+  if(kept.length===18)break;
+ }
+ return kept;
+}
 function pitchGCD(a,b){while(b){const r=a%b;a=b;b=r}return a}
 function fundamentalPeriod(buffer,sr,seconds=.16){
  const factor=Math.max(1,Math.floor(sr/22000)),rate=sr/factor,n=Math.min(Math.floor(buffer.length/factor),Math.round(rate*seconds)),x=new Float32Array(n),offset=buffer.length-n*factor;
  if(n<128)return null;let mean=0;for(let i=0;i<n;i++){let v=0;for(let j=0;j<factor;j++)v+=buffer[offset+i*factor+j];x[i]=v/factor;mean+=x[i]}mean/=n;let energy=0;for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}if(energy/n<1e-10)return null;
  const spectrum=pitchSpectrum(x,rate),width=spectrum.width;
- const peaks=spectrum.peaks.filter(p=>p.f>=28&&p.f<=Math.min(8500,rate*.46)&&p.a>=spectrum.peak*.018).sort((a,b)=>b.a-a.a).filter((p,i,all)=>!all.slice(0,i).some(q=>q.a>p.a*5&&Math.abs(p.f-q.f)<width*3.2)).slice(0,18);
+ const peaks=selectPitchPeaks(spectrum.peaks.filter(p=>p.f>=28&&p.f<=Math.min(8500,rate*.46)&&p.a>=spectrum.peak*.018),width);
  if(!peaks.length)return null;
  const total=peaks.reduce((s,p)=>s+p.a,0),candidates=[];
  for(const p of peaks.slice(0,8))for(let h=1;h<=12;h++){const f=p.f/h;if(f>=30&&f<=3500&&!candidates.some(q=>Math.abs(q/f-1)<.008))candidates.push(f)}
@@ -260,7 +286,7 @@ function clarinetPeriod(buffer,sr,seconds,instrument){
  const minHz=instrument==='bass-clarinet'?55:instrument==='eb-clarinet'?180:135,maxHz=instrument==='bass-clarinet'?2200:3000;const factor=1,rate=sr/factor,n=Math.min(Math.floor(buffer.length/factor),Math.round(rate*seconds)),x=new Float32Array(n),offset=buffer.length-n*factor;
  if(n<128)return null;let mean=0;for(let i=0;i<n;i++){let v=0;for(let j=0;j<factor;j++)v+=buffer[offset+i*factor+j];x[i]=v/factor;mean+=x[i]}mean/=n;let energy=0;for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}if(energy/n<1e-10)return null;
  const spectrum=pitchSpectrum(x,rate),width=spectrum.width;
- const peaks=spectrum.peaks.filter(p=>p.f>=minHz*.85&&p.f<=Math.min(12000,rate*.46)&&p.a>=spectrum.peak*.018).sort((a,b)=>b.a-a.a).filter((p,i,all)=>!all.slice(0,i).some(q=>q.a>p.a*5&&Math.abs(p.f-q.f)<width*3.2)).slice(0,18);
+ const peaks=selectPitchPeaks(spectrum.peaks.filter(p=>p.f>=minHz*.85&&p.f<=Math.min(12000,rate*.46)&&p.a>=spectrum.peak*.018),width);
  if(!peaks.length)return null;
  const total=peaks.reduce((s,p)=>s+p.a,0),candidates=[];
  for(const p of peaks.slice(0,8))for(let h=1;h<=12;h++){const f=p.f/h;if(f>=minHz&&f<=maxHz&&!candidates.some(q=>Math.abs(q/f-1)<.008))candidates.push(f)}
@@ -285,7 +311,7 @@ function candidateWindPeriod(buffer,sr,seconds,instrument,variant=0){
  const minHz=instrument==='flute'?245:instrument==='oboe'?215:instrument==='tuba'?27:30,maxHz=instrument==='flute'?3500:instrument==='oboe'?2200:1100;const factor=1,rate=sr/factor,n=Math.min(Math.floor(buffer.length/factor),Math.round(rate*seconds)),x=new Float32Array(n),offset=buffer.length-n*factor;
  if(n<128)return null;let mean=0;for(let i=0;i<n;i++){let v=0;for(let j=0;j<factor;j++)v+=buffer[offset+i*factor+j];x[i]=v/factor;mean+=x[i]}mean/=n;let energy=0;for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}if(energy/n<1e-10)return null;
  const spectrum=pitchSpectrum(x,rate),width=spectrum.width;
- const peaks=spectrum.peaks.filter(p=>p.f>=minHz*.85&&p.f<=Math.min(12000,rate*.46)&&p.a>=spectrum.peak*.018).sort((a,b)=>b.a-a.a).filter((p,i,all)=>!all.slice(0,i).some(q=>q.a>p.a*5&&Math.abs(p.f-q.f)<width*3.2)).slice(0,18);
+ const peaks=selectPitchPeaks(spectrum.peaks.filter(p=>p.f>=minHz*.85&&p.f<=Math.min(12000,rate*.46)&&p.a>=spectrum.peak*.018),width);
  if(!peaks.length)return null;
  const total=peaks.reduce((s,p)=>s+p.a,0),candidates=[];
  for(const p of peaks.slice(0,8))for(let h=1;h<=12;h++){const f=p.f/h;if(f>=minHz&&f<=maxHz&&!candidates.some(q=>Math.abs(q/f-1)<.008))candidates.push(f)}
@@ -310,9 +336,23 @@ function candidateAutocorrelation(buffer,sr,seconds,instrument){
  const min=instrument==='flute'?245:instrument==='oboe'?215:27,max=instrument==='flute'?3500:instrument==='oboe'?2200:1100;
  const n=Math.min(buffer.length,Math.round(sr*seconds)),x=buffer.subarray(buffer.length-n),maxLag=Math.min(Math.ceil(sr/min),Math.floor(n*.55)),minLag=Math.max(2,Math.floor(sr/max)),span=n-maxLag-2;
  if(span<100)return null;const vals=new Float64Array(maxLag+2);let sum=0;
- for(let k=1;k<=maxLag+1;k++){let e=0;for(let j=0;j<span;j+=3){const d=x[j]-x[j+k];e+=d*d}sum+=e;vals[k]=sum?e*k/sum:1}
- const peaks=[];for(let k=minLag;k<=maxLag;k++)if(vals[k]<vals[k-1]&&vals[k]<=vals[k+1]){const a=vals[k-1],b=vals[k],c=vals[k+1],d=a-2*b+c;const delta=d?clamp((a-c)/2/d,-.5,.5):0;peaks.push({f:sr/(k+delta),error:b})}
- const best=peaks.find(p=>p.error<.10)||peaks.sort((a,b)=>a.error-b.error)[0];return best&&best.error<.33?{f:best.f,confidence:1-best.error}:null;
+ // One look-ahead sample confirms a local minimum. The first error
+ // below .10 always wins; otherwise keep the earliest global minimum.
+ let best=null;
+ for(let j=1;j<=maxLag+1;j++){
+  let e=0;
+  for(let t=0;t<span;t+=3){const d=x[t]-x[t+j];e+=d*d}
+  sum+=e;vals[j]=sum?e*j/sum:1;
+  const k=j-1;
+  if(k<minLag)continue;
+  const a=vals[k-1],b=vals[k],c=vals[j];
+  if(b<a&&b<=c&&(!best||b<best.error)){
+   const d=a-2*b+c,delta=d?clamp((a-c)/2/d,-.5,.5):0;
+   best={f:sr/(k+delta),error:b};
+   if(b<.10)break;
+  }
+ }
+ return best&&best.error<.33?{f:best.f,confidence:1-best.error}:null;
 }
 
 function bandPitch(w,sr,instrument,mode){
@@ -413,9 +453,14 @@ function adaptiveCandidates(w,sr,i,allowEarly=false){
   return {p:null,q:null,a,b:null,c:null,d:null,e,ms,level,drop};
  const cache=new Map([[short.length,e]]);
  const base=x=>{if(!cache.has(x.length))cache.set(x.length,baselinePitch(x,sr,false,i));const v=cache.get(x.length);return v?{...v}:v};
- const p=base(w),q=tunerPeriod(w,sr,i,'dual');
  const b=mid.length===short.length?(a?{...a}:a):tunerPeriod(mid,sr,i,'wave');
- return {p,q,a,b,c:base(mid),d:base(long),e,ms,level,drop}
+ const c=base(mid);
+ // Stable flute tracking also needs mid-window agreement for octave
+ // jumps. These four votes weigh 8.5 vs at most 3 remaining.
+ if(allowEarly && i==='flute' && level>=-76 && shortPitchAgreement(e,a)
+    && shortPitchAgreement(e,b) && shortPitchAgreement(e,c))
+  return {p:null,q:null,a,b,c,d:null,e,ms,level,drop};
+ return {p:base(w),q:tunerPeriod(w,sr,i,'dual'),a,b,c,d:base(long),e,ms,level,drop}
 }
 function adaptiveTracker(mode){
  let last=null,pending=null,count=0,empty=0;
