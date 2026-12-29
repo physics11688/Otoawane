@@ -395,18 +395,27 @@ function tunerPeriod(w,sr,instrument,mode='dual'){
 }
 
 
-function adaptiveCandidates(w,sr,i){
+function shortPitchAgreement(e,a){
+ return e && a && e.confidence>=.68 && a.confidence>=.68 && Math.abs(Math.log2(e.f/a.f))<.025;
+}
+function adaptiveCandidates(w,sr,i,allowEarly=false){
  const min={'flute':245,'oboe':215,'bb-clarinet':135,'bb-trumpet':145,'bassoon':45,'f-horn':45,'trombone':40,'tuba':27}[i]||30;
  const win=ms=>w.subarray(Math.max(0,w.length-Math.round(sr*ms/1000)));
  const ms=Math.max(40,Math.ceil(4000/min)),short=win(ms),mid=win(Math.max(80,ms)),long=win(120);
- const p=baselinePitch(w,sr,false,i),q=tunerPeriod(w,sr,i,'dual');
- const a=tunerPeriod(short,sr,i,'wave'),b=mid.length===short.length?(a?{...a}:a):tunerPeriod(mid,sr,i,'wave');
- const cache=new Map([[w.length,p]]);
- const base=x=>{if(!cache.has(x.length))cache.set(x.length,baselinePitch(x,sr,false,i));const q=cache.get(x.length);return q?{...q}:q};
- const c=base(mid),d=base(long),e=base(short);
  let energy=0,old=0;for(let k=w.length-Math.min(w.length,Math.round(sr*.02));k<w.length;k++)energy+=w[k]*w[k];
  const n=Math.min(Math.round(sr*.02),Math.floor(w.length/2));for(let k=w.length-2*n;k<w.length-n;k++)old+=w[k]*w[k];
- return {p,q,a,b,c,d,e,ms,level:10*Math.log10(Math.max(1e-14,energy/n)),drop:energy/(old+1e-12)}
+ const level=10*Math.log10(Math.max(1e-14,energy/n)),drop=energy/(old+1e-12);
+ const a=tunerPeriod(short,sr,i,'wave'),e=baselinePitch(short,sr,false,i);
+ // In fast and clarinet-fast modes e anchors the first cluster. Agreement
+ // with a guarantees weight 3+2, freshness and the choice of e, even on
+ // octave jumps. Keep the real tracker in the loop for state transitions.
+ if(allowEarly && i!=='flute' && level>=-76 && shortPitchAgreement(e,a))
+  return {p:null,q:null,a,b:null,c:null,d:null,e,ms,level,drop};
+ const cache=new Map([[short.length,e]]);
+ const base=x=>{if(!cache.has(x.length))cache.set(x.length,baselinePitch(x,sr,false,i));const v=cache.get(x.length);return v?{...v}:v};
+ const p=base(w),q=tunerPeriod(w,sr,i,'dual');
+ const b=mid.length===short.length?(a?{...a}:a):tunerPeriod(mid,sr,i,'wave');
+ return {p,q,a,b,c:base(mid),d:base(long),e,ms,level,drop}
 }
 function adaptiveTracker(mode){
  let last=null,pending=null,count=0,empty=0;
@@ -466,7 +475,7 @@ function livePitch(buffer,sr,shortOnly,instrument,t){
   const p=baselinePitch(buffer,sr,false,instrument);if(p&&p.confidence>=.68)return p;
   return tunerPeriod(buffer,sr,instrument,'dual');
  }
- return livePitchTracker(adaptiveCandidates(buffer,sr,instrument));
+ return livePitchTracker(adaptiveCandidates(buffer,sr,instrument,true));
 }
 
 function detectPitchLong(buffer,sr){return fundamentalPeriod(buffer,sr,.17)}

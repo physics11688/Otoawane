@@ -1,7 +1,7 @@
 'use strict';
-const CACHE = 'otoawane-v89-fft4';
+const CACHE = 'otoawane-v90-shortgate';
 const PREFIX = 'otoawane-';
-const ASSETS = ['./','./index.html','./fft-benchmark.html','./css/style.css?v=89-fft4','./js/app.js?v=89-fft4','./js/score.js?v=89-fft4','./assets/score-library/seed.json','./js/practice.js?v=89-fft4','./js/pwa.js?v=23','./assets/icon.png','./assets/icon-192.svg','./assets/wordmark.webp','./manifest.webmanifest'];
+const ASSETS = ['./','./index.html','./fft-benchmark.html','./css/style.css?v=90-shortgate','./js/app.js?v=90-shortgate','./js/score.js?v=90-shortgate','./assets/score-library/seed.json','./js/practice.js?v=90-shortgate','./js/pwa.js?v=23','./assets/icon.png','./assets/icon-192.svg','./assets/wordmark.webp','./manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new Request(new URL(path, self.registration.scope), {cache:'reload'}))).then(() => self.skipWaiting())));
 });
