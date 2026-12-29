@@ -508,8 +508,70 @@ let livePitchTracker=null,livePitchKey='',livePitchTime=-Infinity;
 function detectPitch(buffer,sr,shortOnly=false,instrument=''){
  return baselinePitch(buffer,sr,shortOnly,instrument);
 }
-function resetLivePitch(){livePitchTracker=null;livePitchKey='';livePitchTime=-Infinity}
+// Live sustain only. Bounds select acceleration, never reject a note.
+const sustainRanges=new Map(Object.entries({
+ 'alto-sax':[130,950],'tenor-sax':[95,750],'baritone-sax':[60,490],
+ euphonium:[55,600],violin:[190,1500],viola:[125,1100],cello:[62,750],'double-bass':[38,390]
+}));
+let sustainAnchor=null;
+function sustainEstimate(x,sr,p,i){
+ const lag=sr/p.f,k=Math.round(lag),n=x.length;
+ const span=Math.round(Math.max(.045*sr,lag*3));
+ if(k<12||span+k+2>n)return null;
+ const step=Math.max(1,Math.floor(sr/16000));
+ let l=0,m=0,r=0,power=0,half=0,third=0;
+ const h=Math.round(lag/2),q=Math.round(lag/3);
+ for(let j=n-1;j>=n-span;j-=step){
+  const a=x[j],b=j-k;
+  power+=a*a;
+  l+=(a-x[b+1])**2;m+=(a-x[b])**2;r+=(a-x[b-1])**2;
+  half+=(a-x[j-h])**2;third+=(a-x[j-q])**2;
+ }
+ // Reject weak, aperiodic, octave-ambiguous or poorly localized peaks.
+ if(power<span/step*1e-7||m>.035*power||Math.min(half,third)<.25*power)return null;
+ const d=l+r-2*m;
+ if(!(d>0))return null;
+ const delta=(l-r)/(2*d);
+ if(Math.abs(delta)>.95)return null;
+ // Compare at a multi-period lag across the analysis window. This
+ // catches slow modulation that a single-period test can miss.
+ const cycles=Math.max(2,Math.round(.04*p.f)),offset=Math.round(cycles*lag);
+ let left=0,mid=0,right=0,total=0;
+ for(let j=n-1;j>=Math.max(offset+1,n-Math.round(sr*.16)+offset+1);j-=step*2){
+  const v=x[j],b=j-offset;
+  total+=v*v;
+  left+=(v-x[b+1])**2;mid+=(v-x[b])**2;right+=(v-x[b-1])**2;
+ }
+ const bowed=i==='violin'||i==='viola'||i==='cello';
+ const limit=i==='double-bass' ? .003 : bowed ? .04 : .015;
+ if(!total||mid>limit*total||left+right<=2*mid)return null;
+ const shift=(left-right)/(2*(left+right-2*mid));
+ if(Math.abs(shift)>2)return null;
+ const f=cycles*sr/(offset+shift);
+ if(!(Math.abs(1200*Math.log2(f/p.f))<3))return null;
+ return {f,confidence:Math.min(p.confidence,1-m/(2*power))};
+}
+function sustainLive(x,sr,i,t){
+ const s=sustainAnchor;
+ const continuous=s&&s.i===i&&s.sr===sr&&t>s.t&&t-s.t<=130;
+ // Back off on vibrato and attacks instead of paying for two detectors.
+ let wait=continuous?Math.max(0,s.wait-1):0;
+ if(continuous&&!s.wait&&s.used<3){
+  const y=sustainEstimate(x,sr,s.p,i);
+  if(y){s.used++;return y}
+  wait=3;
+ }
+ const p=baselinePitch(x,sr,false,i),[lo,hi]=sustainRanges.get(i);
+ sustainAnchor=p&&p.confidence>=.88&&p.f>=lo&&p.f<=hi?{p,sr,i,t,used:0,wait}:null;
+ return p;
+}
+function resetLivePitch(){sustainAnchor=null;livePitchTracker=null;livePitchKey='';livePitchTime=-Infinity}
 function livePitch(buffer,sr,shortOnly,instrument,t){
+ if(!shortOnly&&sustainRanges.has(instrument)){
+  livePitchTracker=null;livePitchKey='';livePitchTime=-Infinity;
+  return sustainLive(buffer,sr,instrument,t);
+ }
+ sustainAnchor=null;
  if(shortOnly||(!adaptiveInstruments.has(instrument)&&instrument!=='tuba')){resetLivePitch();return baselinePitch(buffer,sr,shortOnly,instrument)}
  const key=instrument+'/'+sr;
  if(key!==livePitchKey||t-livePitchTime>250){livePitchTracker=adaptiveTracker(instrument==='flute'?'stable':instrument==='bb-clarinet'?'clarinet-fast':'fast');livePitchKey=key}
