@@ -29,3 +29,11 @@ Node 24, V8, x86-64 cloud environment (not an iPhone). Warmed median of 9 altern
 Full live-pitch benchmark (450 frames across 90 synthetic cases): previous 162.39 ms; paired only 164.08 ms; Reflect + paired 159.73 ms. The ~1.7% improvement is much smaller than the FFT-only gain because other detector work dominates. Do not generalize these sample timings to phones or battery savings.
 
 Run `node scripts/test_reflect_fft.cjs` for numerical and speed validation. CI additionally compares labelled real instrumental recordings using `node scripts/test_reflect_recordings.cjs` after the existing expanded recording preparation. Real-recording CI and Safari/iOS timing remain separate verification items.
+
+## First GitHub Actions run
+
+Both synthetic and recording jobs passed: [run 52753867176](https://github.com/physics11688/Otoawane/actions/runs/52753867176).
+
+- FFT spectrum: 1.49–1.59x faster than the previous SIMD pipeline; Reflect-only 1.29–1.32x.
+- Synthetic full tuner: 179.95 → 174.02 ms (3.3% reduction).
+- Real recordings: 132 files, 1,584 frames, no detection-presence or note mismatches, max 1.16e-12 cents difference. The first forced-all-sizes run was slower (762.98 → 802.73 ms); it included cold plans and can select/evict more sizes than the production path. The revised real test separates coverage from performance: pre-warm, alternate five rounds, and select only the two calibrated hot sizes. Do not interpret the initial cold timing as a speed gain.
