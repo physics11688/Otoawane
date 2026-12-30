@@ -1,0 +1,46 @@
+name: Reflect FFT validation
+on:
+  push:
+    branches: [experiment/reflect-fft]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          python3 scripts/generate_reflect_fft.py
+          git diff --exit-code -- js/reflect-fft.js
+          node --check js/app.js
+          node --check js/reflect-fft.js
+          node scripts/test_fast_fft.cjs
+          node tests/fft-stage.cjs
+          node tests/short-gate.cjs
+          node tests/sustain.cjs
+          node scripts/test_reflect_fft.cjs
+  recordings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - uses: actions/cache@v4
+        with:
+          path: _pitch_test/expanded
+          key: iowa-expanded-pitch-v1
+      - run: test -f _pitch_test/expanded/manifest.json || python3 scripts/prepare_expanded_pitch_test.py
+      - run: node scripts/test_reflect_recordings.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reflect-recordings
+          path: reflect-recordings-report.json

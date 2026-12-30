@@ -214,6 +214,55 @@ function pitchSIMDButterflies(plan,x){
   wasm.fft(0,m*8,m*16,m*24,m);return {re:r,im:q};
  }catch{pitchSIMD.ready=null;pitchSIMDButterflies.lastMemory=null;return false}
 }
+// Optional, separately compiled Reflect-8 backend. Never require relaxed SIMD:
+// feature detection, validation and an existing-kernel fallback are mandatory.
+function pitchReflectButterflies(plan,x){
+ if(!globalThis.OtoReflectFFT?.supportedSize(plan.m))return false;
+ try{
+  if(pitchReflectButterflies.backend===undefined)pitchReflectButterflies.backend=globalThis.OtoReflectFFT.create();
+  return pitchReflectButterflies.backend?.transform(plan,x,packPitchStage)||false;
+ }catch{
+  pitchReflectButterflies.backend=null;
+  pitchSpectrum.reflectSizes?.clear();
+  return false;
+ }
+}
+// Preflight only before audio starts. Compare actual packed transforms and only
+// enable a candidate when it is numerically equivalent AND measurably faster.
+// Yield between batches; no compilation, calibration, or measurement on live frames.
+async function calibratePitchReflect(canRun){
+ if(!globalThis.OtoReflectFFT||!canRun()||!pitchSIMD())return;
+ const selected=pitchSpectrum.reflectSizes??=new Set();
+ const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
+ for(const m of [4096,8192]){
+  await pause();if(!canRun())return;
+  const length=Math.floor(m*.94),plan=pitchFFTPlan(m*2,length),
+   x=Float32Array.from({length},(_,i)=>Math.sin(i*.031)+.3*Math.cos(i*.117));
+  const legacy=pitchSIMDButterflies(plan,x),candidate=pitchReflectButterflies(plan,x);
+  if(!legacy||!candidate)continue;
+  let error=0,scale=1;
+  for(let i=0;i<m;i++){
+   error=Math.max(error,Math.abs(legacy.re[i]-candidate.re[i]),Math.abs(legacy.im[i]-candidate.im[i]));
+   scale=Math.max(scale,Math.abs(legacy.re[i]),Math.abs(legacy.im[i]));
+  }
+  if(!(error<=scale*1e-10))continue;
+  const f=[()=>pitchSIMDButterflies(plan,x),()=>pitchReflectButterflies(plan,x)];
+  // Warm up and time alternating batches, allowing user interaction between them.
+  const times=[[],[]];let aborted=false;
+  for(let round=-2;round<5&&!aborted;round++){
+   for(let k=0;k<2;k++){
+    await pause();if(!canRun()){aborted=true;break}
+    const j=(round+k+2)%2,t=performance.now();
+    for(let i=0;i<12;i++)if(!f[j]()){aborted=true;break}
+    if(round>=0)times[j].push(performance.now()-t);
+   }
+  }
+  if(aborted)return;
+  const median=a=>a.sort((a,b)=>a-b)[2];
+  const old=median(times[0]),next=median(times[1]);
+  if(old>0&&next>0&&next<=old*.95)selected.add(m);
+ }
+}
 function pitchFFTPlan(n,length){
  const cache=pitchFFTPlan.cache??=new Map(),key=n+'/'+length;
  if(cache.has(key))return cache.get(key);
@@ -229,14 +278,20 @@ function pitchSpectrum(x,rate){
  if(x.length<2||!Number.isFinite(rate)||rate<=0)return {peaks:[],peak:0,width:x.length?rate/x.length:0};
  const n=2**Math.ceil(Math.log2(x.length*2)),plan=pitchFFTPlan(n,x.length),{m,cos,sin,mag}=plan;
  // Consume SIMD views synchronously before the next call reuses memory.
- const simd=pitchSIMDButterflies(plan,x),{re,im}=simd||plan;
+ const wantsReflect=pitchSpectrum.reflectMode==='reflect'||(pitchSpectrum.reflectMode!=='legacy'&&pitchSpectrum.reflectSizes?.has(m));
+ const simd=(wantsReflect&&pitchReflectButterflies(plan,x))||pitchSIMDButterflies(plan,x),{re,im}=simd||plan;
  if(!simd){
   packPitchStage(plan,x,re,im);
   for(let len=4;len<=m;len*=2){const half=len/2,stride=n/len;for(let i=0;i<m;i+=len){for(let j=0;j<half;j++){const a=i+j,b=a+half,k=j*stride,ar=cos[k],ai=sin[k],vr=re[b]*ar-im[b]*ai,vi=re[b]*ai+im[b]*ar;re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi}}}
  }
  let peak=0;mag[0]=0;
- for(let k=1;k<m;k++){const j=m-k,er=(re[k]+re[j])*.5,ei=(im[k]-im[j])*.5,orr=(im[k]+im[j])*.5,oi=(re[j]-re[k])*.5;
- const r=er+cos[k]*orr-sin[k]*oi,v=ei+cos[k]*oi+sin[k]*orr;mag[k]=Math.sqrt(r*r+v*v);peak=Math.max(peak,mag[k])}
+ // The k and m-k bins share the same E and W*O; recover both magnitudes
+ // together instead of repeating the complex rotation for the conjugate pair.
+ for(let k=1,j=m-1;k<j;k++,j--){const er=(re[k]+re[j])*.5,ei=(im[k]-im[j])*.5,orr=(im[k]+im[j])*.5,oi=(re[j]-re[k])*.5;
+ const tr=cos[k]*orr-sin[k]*oi,ti=cos[k]*oi+sin[k]*orr;
+ const r=er+tr,v=ei+ti,rr=er-tr,vv=ei-ti;
+ mag[k]=Math.sqrt(r*r+v*v);mag[j]=Math.sqrt(rr*rr+vv*vv);peak=Math.max(peak,mag[k],mag[j])}
+ if(m>1){const h=m/2;mag[h]=Math.sqrt(re[h]*re[h]+im[h]*im[h]);peak=Math.max(peak,mag[h])}
  const peaks=[];for(let i=2;i<mag.length-1;i++)if(mag[i]>peak*.012&&mag[i]>=mag[i-1]&&mag[i]>mag[i+1]){const l=mag[i-1],c=mag[i],r=mag[i+1],den=l-2*c+r,shift=den?clamp(.5*(l-r)/den,-.5,.5):0;peaks.push({f:(i+shift)*rate/n,a:c})}
  return {peaks,peak,width:rate/x.length};
 }
@@ -884,3 +939,6 @@ async function loadResearchModels(){
 }
 loadResearchModels();
 initAudioRoutes();
+const fftMode=new URLSearchParams(location.search).get('fft');
+if(fftMode==='legacy'||fftMode==='reflect')pitchSpectrum.reflectMode=fftMode;
+else setTimeout(()=>calibratePitchReflect(()=>!document.hidden&&!stream&&!micPending&&!metroRunning&&!metroPending&&!droneOn&&!dronePending&&modelAudio.paused).catch(()=>{}),1000);
